@@ -1,7 +1,7 @@
 extends Node3D
 
 const SAVE = "user://dream_hunter.cfg"
-const TITLES = ["Resepsiyon", "Saatlerin Koridoru", "Kayıp Misafir", "Çatlak Kat", "Uyanış", "Çamaşırhane", "Kayıp Arşiv", "Asansör Boşluğu", "Ayna Katı", "Son Gece"]
+const TITLES = ["Resepsiyon", "Saatlerin Koridoru", "Kayıp Misafir", "Çatlak Kat", "Uyanış", "Çamaşırhane", "Kayıp Arşiv", "Asansör Boşluğu", "Ayna Katı", "Son Gece", "Son İstasyon", "Karanlık Tünel", "Hayalet Tren", "Kontrol Merkezi", "Sonsuz Hat"]
 const STORIES = [
 	"03:17. Otel kayıt defterinde kendi adın var. Resepsiyonun arkasındaki defteri incele.",
 	"Saatler durmuş değil; seni izliyorlar. İki devreyi zaman duruyorken onar.",
@@ -12,11 +12,23 @@ const STORIES = [
 	"Arşivde olmayan bir oda var. Dosyada yazan dört rakamı doğru sırayla gir.",
 	"Asansör kabini yok. Kirişlerden geç, hareketli platformu dondur ve çıkışa ulaş.",
 	"Aynadaki gölge artık seninle birlikte hareket ediyor. İki mührü zaman durmuşken kır.",
-	"Son alarm çalıyor. Üç hatırayı sırasıyla birleştir ve uyanış düğmesini dondur."
+	"Son alarm çalıyor. Üç hatırayı sırasıyla birleştir ve uyanış düğmesini dondur.",
+	"03:19. Otel asansörü seni terk edilmiş metroya indirdi. Bakım talimatını bul, iki sigortayı tak ve sinyali aç.",
+	"Tüneldeki anons adını söylüyor. Gölge peşinde; iki acil durum lambasını yak ve sığınağa ulaş.",
+	"Boşluğa giden tren hareketi hiç bırakmıyor. Vagonlara sıçra, peron çapasını kaydet ve treni dondur.",
+	"Kontrol merkezinde hat haritasını bul. Makasları doğru sıraya getir, kırmızı sinyali zaman durmuşken değiştir.",
+	"Son trenin yolcuları hatıralarından ibaret. Üç bileti topla, zaman durmuşken sürücü panelini çalıştır."
 ]
-const LAYOUTS = [[10.0,26.0],[6.0,28.0],[10.0,30.0],[8.0,30.0],[12.0,28.0],[10.0,29.0],[12.0,32.0],[9.0,32.0],[8.0,30.0],[12.0,34.0]]
+const LAYOUTS = [[10.0,26.0],[6.0,28.0],[10.0,30.0],[8.0,30.0],[12.0,28.0],[10.0,29.0],[12.0,32.0],[9.0,32.0],[8.0,30.0],[12.0,34.0],[12.0,34.0],[8.0,38.0],[10.0,32.0],[14.0,36.0],[12.0,40.0]]
 const SYMBOL_ORDER = ["moon","key_symbol","eye"]
+const RAIL_ORDER = ["rail_b","rail_a","rail_c"]
 var stage = 0
+var frontier = 0
+var saved_anchors: Dictionary = {}
+var metro_indicators: Dictionary = {}
+var metro_switch_rails: Dictionary = {}
+var metro_button: Button
+var hotel_button: Button
 var xp = 0
 var skill_time = 0
 var skill_recovery = 0
@@ -99,7 +111,7 @@ var bob_clock = 0.0
 var camera_bob = 0.0
 var dread_cooldown = 0.0
 var lamp_tint = Color("#ffcc96")
-const PALETTES = [Color("#ffd5a5"),Color("#e1bb8e"),Color("#eac7a1"),Color("#8ca5b5"),Color("#d9ae93"),Color("#a5cbc6"),Color("#dbcba1"),Color("#9cb6d1"),Color("#b6c9e3"),Color("#e3b18c")]
+const PALETTES = [Color("#ffd5a5"),Color("#e1bb8e"),Color("#eac7a1"),Color("#8ca5b5"),Color("#d9ae93"),Color("#a5cbc6"),Color("#dbcba1"),Color("#9cb6d1"),Color("#b6c9e3"),Color("#e3b18c"),Color("#8fd8d2"),Color("#b28779"),Color("#89b6d8"),Color("#b5ddab"),Color("#dc9a89")]
 
 func _ready():
 	load_game()
@@ -108,17 +120,21 @@ func _ready():
 	make_ui()
 	apply_quality()
 	build_stage()
-	if DisplayServer.get_name() != "headless" and not finished: show_menu("home")
+	if DisplayServer.get_name() != "headless" : show_menu("finished" if finished else "home")
 
 func load_game():
 	var c = ConfigFile.new()
 	if c.load(SAVE) == OK:
 		stage = clampi(int(c.get_value("game","stage",0)),0,TITLES.size())
 		xp = maxi(0,int(c.get_value("game","xp",0)))
+		frontier = clampi(int(c.get_value("game","frontier",maxi(stage,floori(xp/100.0)))),0,TITLES.size())
 		skill_time = clampi(int(c.get_value("game","skill_time",0)),0,3)
 		skill_recovery = clampi(int(c.get_value("game","skill_recovery",0)),0,3)
 		skill_points = maxi(0,int(c.get_value("game","skill_points",0)))
-		parkour_saved = stage in [3,7] and bool(c.get_value("game","parkour_checkpoint",false))
+		saved_anchors = c.get_value("game","anchors",{})
+		var legacy_anchor=int(c.get_value("game","anchor_stage",stage if bool(c.get_value("game","parkour_checkpoint",false)) else -1))
+		if legacy_anchor in [3,7,12]: saved_anchors[legacy_anchor]=true
+		parkour_saved = stage in [3,7,12] and saved_anchors.has(stage)
 		skill_speed = clampi(int(c.get_value("game","skill_speed",0)),0,3)
 		skill_focus = clampi(int(c.get_value("game","skill_focus",0)),0,3)
 		sensitivity = clampf(float(c.get_value("settings","sensitivity",1.0)),0.5,2.0)
@@ -127,16 +143,19 @@ func load_game():
 func save_game():
 	var c = ConfigFile.new()
 	c.set_value("game","stage",stage)
+	c.set_value("game","frontier",frontier)
+	if parkour_saved and stage in [3,7,12]: saved_anchors[stage]=true
+	c.set_value("game","anchors",saved_anchors)
 	c.set_value("game","xp",xp)
 	c.set_value("game","skill_time",skill_time)
 	c.set_value("game","skill_recovery",skill_recovery)
 	c.set_value("game","skill_points",skill_points)
-	c.set_value("game","parkour_checkpoint",stage in [3,7] and parkour_saved)
+	c.set_value("game","parkour_checkpoint",stage in [3,7,12] and parkour_saved)
 	c.set_value("game","skill_speed",skill_speed)
 	c.set_value("game","skill_focus",skill_focus)
 	c.set_value("settings","sensitivity",sensitivity)
 	c.set_value("settings","graphics_quality",graphics_quality)
-	c.set_value("game","schema",6)
+	c.set_value("game","schema",7)
 	return c.save(SAVE)
 
 func make_materials():
@@ -155,6 +174,18 @@ func make_materials():
 	apply_surface("wood","wood_floor",Color("#6f4b36"),1.4)
 	materials["tile"] = StandardMaterial3D.new()
 	apply_surface("tile","worn_tile_floor",Color.WHITE,0.85)
+	materials["concrete"] = StandardMaterial3D.new()
+	apply_surface("concrete","painted_plaster_wall",Color("#777e80"),1.25)
+	for key in ["safety","signal_green","signal_red","steel"]:
+		var m=StandardMaterial3D.new()
+		m.albedo_color={"safety":Color("#d3a52d"),"signal_green":Color("#48de9a"),"signal_red":Color("#db423b"),"steel":Color("#8797a1")}[key]
+		m.metallic=.65 if key=="steel" else .1
+		m.roughness=.38
+		if key.begins_with("signal"):
+			m.emission_enabled=true
+			m.emission=m.albedo_color
+			m.emission_energy_multiplier=1.8
+		materials[key]=m
 	var mirror = StandardMaterial3D.new()
 	mirror.albedo_color = Color("#b5c4d4")
 	mirror.metallic = 1.0
@@ -262,7 +293,7 @@ func model(asset:String,pos:Vector3,rotation_y = 0.0):
 				n.rotation.y = rotation_y
 				n.name = asset
 				# Approximate collision boxes for imported furniture using source dimensions.
-				var bounds = {"Sofa_01":Vector3(1.57,0.80,0.66),"ArmChair_01":Vector3(0.85,1.06,0.77),"WoodenTable_02":Vector3(0.30,0.42,0.30),"WoodenTable_03":Vector3(1.33,0.83,0.57),"ClassicConsole_01":Vector3(1.54,0.95,0.59),"GothicCabinet_01":Vector3(1.72,2.36,1.02),"GothicBed_01":Vector3(1.50,1.54,2.05),"Shelf_01":Vector3(1.01,2.09,.52),"painted_wooden_chair_02":Vector3(.66,1.27,.65),"vintage_grandfather_clock_01":Vector3(.65,2.20,.48)}
+				var bounds = {"Sofa_01":Vector3(1.57,0.80,0.66),"ArmChair_01":Vector3(0.85,1.06,0.77),"WoodenTable_02":Vector3(0.30,0.42,0.30),"WoodenTable_03":Vector3(1.33,0.83,0.57),"ClassicConsole_01":Vector3(1.54,0.95,0.59),"GothicCabinet_01":Vector3(1.72,2.36,1.02),"GothicBed_01":Vector3(1.50,1.54,2.05),"Shelf_01":Vector3(1.01,2.09,.52),"painted_wooden_chair_02":Vector3(.66,1.27,.65),"vintage_grandfather_clock_01":Vector3(.65,2.20,.48),"utility_box_02":Vector3(.65,1.1,.45),"Barrel_02":Vector3(.60,.9,.60),"power_box_01":Vector3(.70,1.20,.40)}
 				if asset == "WoodenTable_02":
 					n.scale = Vector3.ONE*2.0
 				if bounds.has(asset):
@@ -462,7 +493,7 @@ func target(pos:Vector3, id:String, title:String):
 	else:
 		marker = box(pos,Vector3(0.22,0.22,0.18),"gold",false)
 	marker.reparent(anchor)
-	if id in SYMBOL_ORDER or id.begins_with("fuse") or id.begins_with("valve") or id.begins_with("digit") or id.begins_with("seal") or id.begins_with("echo") or id in ["checkpoint","anchor","final_clock","wake"]:
+	if id in SYMBOL_ORDER or id.begins_with("fuse") or id.begins_with("valve") or id.begins_with("digit") or id.begins_with("seal") or id.begins_with("echo") or stage>=10 or id in ["checkpoint","anchor","final_clock","wake"]:
 		var label = Label3D.new()
 		label.text = title.to_upper()
 		label.font_size = 36
@@ -526,9 +557,88 @@ func moving_bridge(pos:Vector3):
 	var mesh = BoxMesh.new()
 	mesh.size = hull.size
 	mi.mesh = mesh
-	mi.material_override = materials.wood
+	mi.material_override = materials.steel if stage==12 else materials.wood
 	platform.add_child(mi)
 	world.add_child(platform)
+
+func metro_room(width:float,length:float):
+	var mid=3-length/2
+	box(Vector3(0,4.3,mid),Vector3(width,.28,length),"concrete")
+	for side in [-1,1]:
+		box(Vector3(side*width/2,2.1,mid),Vector3(.28,4.4,length),"concrete")
+		box(Vector3(side*(width/2-.19),.55,mid),Vector3(.12,1.05,length),"tile",false)
+		box(Vector3(side*(width/2-.25),3.6,mid),Vector3(.32,.20,length),"metal",false)
+		for z in range(1,-int(length)+5,-5):
+			box(Vector3(side*(width/2-.40),2.1,z),Vector3(.58,4.2,.75),"steel")
+			box(Vector3(side*(width/2-.6),3.25,z-2),Vector3(.55,.13,2.2),"shade",false)
+			lamp(Vector3(side*(width/2-.8),3.0,z-2))
+			box(Vector3(side*(width/2-.33),1.15,z-1),Vector3(.06,.18,3.3),"safety",false)
+	for z in range(1,-int(length)+5,-4):
+		box(Vector3(0,4.05,z),Vector3(width,.36,.42),"metal",false)
+	for z in [3.0,3.0-length]:
+		box(Vector3(0,2.1,z),Vector3(width,4.4,.25),"concrete")
+	# Track bed and rails are below the walking surface; no false collision across gaps.
+	for z in range(1,-int(length)+4,-1):
+		box(Vector3(0,-.67 if stage==12 else -.19,z),Vector3(2.7,.13,.24),"wood",false)
+	for x in [-.83,.83]:
+		box(Vector3(x,-.46 if stage==12 else -.06,mid),Vector3(.12,.13,length),"steel",false)
+		box(Vector3(x,-.57 if stage==12 else -.13,mid),Vector3(.20,.09,length),"metal",false)
+	if stage!=12:
+		box(Vector3(0,-.28,mid),Vector3(2.8,.3,length),"concrete")
+		for side in [-1,1]:
+			var w=width/2-1.4
+			box(Vector3(side*(1.4+w/2),-.14,mid),Vector3(w,.28,length),"tile")
+			box(Vector3(side*1.48,.007,mid),Vector3(.15,.018,length),"safety",false)
+	else:
+		# The deep track trench is a fall hazard, unlike the other stations.
+		box(Vector3(0,-4.8,mid),Vector3(width,.2,length),"concrete",false)
+	text3(Vector3(0,3.1,-1.5),"KAYIP METRO • HAT 317",55)
+
+func train_car(pos:Vector3, moving=false):
+	# Original segmented wagon shell, built around the walkable roof collision.
+	var parent:Node3D=platform if moving else world
+	var parts=[
+		[Vector3(0,-.36,0),Vector3(2.4,.38,1.7),"steel"],
+		[Vector3(0,-.93,0),Vector3(2.3,.75,1.68),"metal"],
+		[Vector3(0,-1.38,0),Vector3(2.45,.18,1.75),"black"],
+		[Vector3(0,-.55,.865),Vector3(1.28,.38,.045),"mirror"],
+		[Vector3(0,-.55,-.865),Vector3(1.28,.38,.045),"mirror"],
+		[Vector3(-.81,-.81,.86),Vector3(.34,.74,.055),"steel"],
+		[Vector3(.81,-.81,.86),Vector3(.34,.74,.055),"steel"],
+		[Vector3(0,-1.05,.87),Vector3(2.27,.12,.04),"red"],
+		[Vector3(-.76,-1.18,.88),Vector3(.24,.14,.05),"shade"],
+		[Vector3(.76,-1.18,.88),Vector3(.24,.14,.05),"shade"]]
+	for part in parts:
+		var mesh=box(pos+part[0],part[1],part[2],false)
+		if moving: mesh.reparent(parent)
+	for side in [-1,1]:
+		var panel=box(pos+Vector3(side*1.18,-.66,0),Vector3(.045,.38,1.25),"mirror",false)
+		if moving: panel.reparent(parent)
+
+func metro_console(pos:Vector3,id:String,title:String):
+	model("utility_box_02",Vector3(pos.x,0,pos.z-.38))
+	target(pos,id,title)
+	# Status lamps remain visible after activation; moving rail segments show the chosen route.
+	var indicator=box(pos+Vector3(0,.37,-.12),Vector3(.19,.11,.08),"signal_red",false)
+	indicator.remove_meta("static_box")
+	metro_indicators[id]=indicator.get_child(0)
+	if id.begins_with("rail_"):
+		var rail=box(Vector3(0,.04,pos.z),Vector3(.11,.12,3.0),"steel",false)
+		rail.remove_meta("static_box")
+		metro_switch_rails[id]=rail
+
+func metro_dress():
+	var edge=stage_width/2-1.05
+	model("power_box_01",Vector3(-edge,0,-1.0 if stage==12 else -3.5),PI/2)
+	model("Barrel_02",Vector3(edge,0,-1.0 if stage==12 else -5.5))
+	if stage!=12:
+		for z in [-8.0,-20.0]:
+			model("Barrel_02",Vector3(-edge,0,z))
+			model("Shelf_01",Vector3(edge,0,z),-PI/2)
+		physical_prop("wooden_crate_01",Vector3(edge,0,-11))
+		model("vintage_suitcase",Vector3(-edge,0,-15))
+	else:
+		physical_prop("wooden_crate_01",Vector3(edge-1,0,0))
 
 func room(width:float,length:float):
 	box(Vector3(0,3.2,-length/2+3),Vector3(width,0.2,length),"cream")
@@ -545,8 +655,8 @@ func room(width:float,length:float):
 	box(Vector3(0,1.6,3-length),Vector3(width,3.2,0.25),"wall")
 
 func floor_piece(z:float,length:float,width = 8.0):
-	box(Vector3(0,-0.15,z),Vector3(width,0.3,length),"tile" if stage in [5,7,8] else "floor")
-	if stage not in [5,7,8]:
+	box(Vector3(0,-0.15,z),Vector3(width,0.3,length),"tile" if stage in [5,7,8,12] else "floor")
+	if stage not in [5,7,8,12]:
 		box(Vector3(0,0.005,z),Vector3(minf(width-0.2,2.7),0.018,length-0.05),"rug",false)
 
 func build_stage():
@@ -558,6 +668,8 @@ func build_stage():
 	platform = null
 	exit_door = null
 	flags.clear()
+	metro_indicators.clear()
+	metro_switch_rails.clear()
 	journal.clear()
 	falls = 0
 	threat_active = false
@@ -589,8 +701,8 @@ func build_stage():
 	finished = stage >= TITLES.size()
 	menu.visible = false
 	if finished:
-		status.text = "ENDLESS HOTEL • BİTTİ\n%d deneyim puanı" % xp
-		hud.text = "ENDLESS HOTEL TAMAMLANDI"
+		status.text = "İKİ RÜYA • BİTTİ\n%d deneyim puanı" % xp
+		hud.text = "LOST METRO TAMAMLANDI"
 		hint.text = ""
 		objective_label.text = ""
 		threat_label.text = ""
@@ -607,7 +719,7 @@ func build_stage():
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	e.fog_enabled = true
 	e.fog_light_color = PALETTES[stage]*.35
-	e.fog_density = .018 if stage in [3,5,7,8,9] else .007
+	e.fog_density = .018 if stage in [3,5,7,8,9,11,12,14] else .007
 	e.fog_sky_affect=0.0
 	env.environment = e
 	environment=e
@@ -615,8 +727,20 @@ func build_stage():
 	world.add_child(env)
 	stage_width = LAYOUTS[stage][0]
 	stage_length = LAYOUTS[stage][1]
-	room(stage_width,stage_length)
-	if stage == 3:
+	if stage>=10: metro_room(stage_width,stage_length)
+	else: room(stage_width,stage_length)
+	if stage == 12:
+		floor_piece(0,6,stage_width)
+		for i in range(5):
+			var h=[.1,.42,.67,.42,.14][i]
+			var pos=Vector3(-.65 if i%2==0 else .65,h,-4.0-i*2.6)
+			box(pos-Vector3(0,.18,0),Vector3(2.5,.35,1.8),"steel")
+			train_car(pos)
+		box(Vector3(0,.05,-16.8),Vector3(6,.35,2.3),"tile")
+		moving_bridge(Vector3(0,.18,-20))
+		train_car(platform.position,true)
+		floor_piece(-25,8,stage_width)
+	elif stage == 3:
 		floor_piece(0,6,stage_width)
 		# A raised landing halfway through, plus a time-sensitive moving final slab.
 		for i in range(5):
@@ -640,7 +764,7 @@ func build_stage():
 		for side in [-1,1]:
 			for z in [-4,-10,-16,-22]:
 				box(Vector3(side*3.8,1.5,z),Vector3(.18,3,.18),"metal",false)
-	else:
+	elif stage<10:
 		floor_piece(3-stage_length/2,stage_length,stage_width)
 	var exit_z = 3-stage_length+0.4
 	door(Vector3(0,1.37,exit_z),"ASANSÖR" if stage < 9 else "ÇIKIŞ")
@@ -744,7 +868,51 @@ func build_stage():
 				target(Vector3(item[0],1.0,item[1]),item[2],item[3])
 			target(Vector3(0,1.25,-29),"wake","Uyanış düğmesi")
 			text3(Vector3(0,2.45,-29),"03:18",56)
-	dress_stage()
+		10:
+			target(Vector3(-3.3,1.2,-4),"clue_power","Bakım talimatı")
+			metro_console(Vector3(-3,1.2,-11),"fuse_main","Ana besleme")
+			metro_console(Vector3(3,1.2,-19),"fuse_backup","Yedek besleme")
+			metro_console(Vector3(0,1.2,-27),"signal","Çıkış sinyali")
+			sensor(-15,.4)
+			# Ticket hall barrier rows leave a central path.
+			for x in [-4.3,-2.0,2.0,4.3]:
+				box(Vector3(x,.48,-8),Vector3(.55,.96,1.2),"steel")
+				box(Vector3(x,1.01,-8),Vector3(.45,.1,.9),"black",false)
+			text3(Vector3(0,3.0,-25),"PERON 01 • SİNYAL KAPALI",45)
+		11:
+			partition(-10,-2.3,2.5)
+			partition(-23,2.3,2.5)
+			metro_console(Vector3(-2.1,1.2,-7),"lamp_a","Acil lamba A")
+			metro_console(Vector3(2.1,1.2,-19),"lamp_b","Acil lamba B")
+			metro_console(Vector3(0,1.2,-30),"shelter","Sığınak kapısı")
+			threat_active=true
+			text3(Vector3(0,3,-29),"ACİL SIĞINAK",48)
+		12:
+			target(Vector3(0,1.22,-16.8),"checkpoint","Peron çapası")
+			target(Vector3(0,1.05,-25),"anchor","Tren kumandası")
+		13:
+			target(Vector3(-4,1.2,-4),"clue_rail","Hat haritası")
+			metro_console(Vector3(-3,1.2,-11),"rail_a","Makas A • batı")
+			metro_console(Vector3(3,1.2,-14),"rail_b","Makas B • kuzey")
+			metro_console(Vector3(-3,1.2,-22),"rail_c","Makas C • doğu")
+			metro_console(Vector3(0,1.2,-28),"control","Merkez sinyali")
+			text3(Vector3(0,3,-26),"HAT KONTROL • 317",48)
+			for x in [-4.8,4.8]:
+				box(Vector3(x,1.7,-19),Vector3(2.8,1.6,.20),"black",false)
+				for j in range(3):
+					box(Vector3(x-.85+j*.85,1.9,-18.85),Vector3(.6,.46,.07),"mirror",false)
+				box(Vector3(x,1.0,-18.5),Vector3(2.9,.22,1.2),"steel")
+			text3(Vector3(0,2.8,-8),"B KUZEY • A BATI • C DOĞU",36)
+		14:
+			partition(-11,-3.0,2.7)
+			partition(-24,3.0,2.7)
+			target(Vector3(-3,1.2,-6),"ticket_home","Ev bileti")
+			target(Vector3(-3,1.2,-16),"ticket_voice","Ses bileti")
+			target(Vector3(3,1.2,-29),"ticket_name","İsim bileti")
+			metro_console(Vector3(0,1.2,-34),"terminus","Sürücü paneli")
+			text3(Vector3(0,3,-34),"SONSUZ HAT • 03:20",44)
+	if stage>=10: metro_dress()
+	else: dress_stage()
 	# Single baked-once reflection probe: approximate environment reflection, not a planar mirror.
 	if stage==8:
 		var probe=ReflectionProbe.new()
@@ -752,7 +920,7 @@ func build_stage():
 		probe.update_mode=ReflectionProbe.UPDATE_ONCE
 		world.add_child(probe)
 		probe.position=Vector3(0,1.6,-9)
-	if stage in [1,2,4,5,8,9]:
+	if stage in [1,2,4,5,8,9,11,14]:
 		make_shadow(Vector3(stage_width/2.0-1.0,0,exit_z+2.0))
 	batch_architecture()
 	player = CharacterBody3D.new()
@@ -766,7 +934,7 @@ func build_stage():
 	spawn_point = Vector3(0,0.94,1.6)
 	player.position = spawn_point
 	checkpoint = spawn_point
-	if stage in [3,7] and parkour_saved:
+	if stage in [3,7,12] and parkour_saved:
 		add_journal(STORIES[stage])
 		checkpoint = Vector3(0,1.12,-16.8)
 		player.position = checkpoint
@@ -832,6 +1000,12 @@ func has_flag(id:String) -> bool:
 func use_target(t:Dictionary, hide_visual = true):
 	t.used = true
 	flags[t.id] = true
+	if metro_indicators.has(t.id):
+		metro_indicators[t.id].material_override=materials.signal_green
+	if metro_switch_rails.has(t.id):
+		var rail:Node3D=metro_switch_rails[t.id]
+		var switch_tween=world.create_tween()
+		switch_tween.tween_property(rail,"rotation:y",.36 if t.id=="rail_b" else -.36,.4)
 	if is_instance_valid(t.visual) and t.visual.has_meta("actuator"):
 		var actuator:Node3D=t.visual.get_meta("actuator")
 		var tween=world.create_tween()
@@ -851,7 +1025,7 @@ func unlock_exit():
 			child.position.y -= 2.85
 			var tween=world.create_tween()
 			tween.tween_property(child,"position:y",child.position.y+2.85,.55).set_trans(Tween.TRANS_SINE)
-	say("Asansör açıldı. Çıkışa ulaş.",5)
+	say("Çıkış açıldı. İstasyondan ayrıl." if stage>=10 else "Asansör açıldı. Çıkışa ulaş.",5)
 
 func mission_objective() -> String:
 	if solved: return "Çıkışa ulaş"
@@ -875,6 +1049,13 @@ func mission_objective() -> String:
 		7: return "Kabin çapasına ulaş" if not has_flag("checkpoint") else "Köprüyü dondur, kumandaya ulaş"
 		8: return "Zaman durmuşken mühürleri kır • %d/2" % progress
 		9: return "Son mektubu oku" if not has_flag("clue_echo") else ("Hatıraları birleştir • %d/3" % progress if progress<3 else "Uyanış düğmesini dondur")
+		10:
+			if not has_flag("clue_power"): return "Bakım talimatını oku"
+			return "Beslemeleri onar • %d/2" % progress if progress<2 else "Sinyali zaman durmuşken aç"
+		11: return "Gölgeden kaç • lambalar %d/2" % progress if progress<2 else "Sığınağı aç"
+		12: return "Peron çapasına ulaş" if not has_flag("checkpoint") else "Hareketli treni dondur ve kumandaya ulaş"
+		13: return "Hat haritasını oku" if not has_flag("clue_rail") else ("Makaslar • %d/3" % progress if progress<3 else "Merkez sinyalini dondur")
+		14: return "Hatıra biletleri • %d/3" % progress if progress<3 else "Sürücü panelini zaman durmuşken çalıştır"
 	return ""
 
 func reset_sequence(ids:Array):
@@ -883,6 +1064,11 @@ func reset_sequence(ids:Array):
 			item.used = false
 			item.visual.show()
 			flags.erase(item.id)
+			if metro_indicators.has(item.id): metro_indicators[item.id].material_override=materials.signal_red
+			if metro_switch_rails.has(item.id):
+				var rail:Node3D=metro_switch_rails[item.id]
+				var tween=world.create_tween()
+				tween.tween_property(rail,"rotation:y",0.0,.25)
 	progress = 0
 	tension = minf(1.0,tension+0.25)
 
@@ -904,10 +1090,13 @@ func apply_target(i:int):
 		if not solved:
 			say("Kapı kilitli. "+mission_objective())
 			return
+		if stage==frontier:
+			frontier+=1
+			xp+=100
+			skill_points+=1
+		saved_anchors.erase(stage)
 		stage += 1
-		parkour_saved = false
-		xp += 100
-		skill_points += 1
+		parkour_saved = saved_anchors.has(stage)
 		save_game()
 		build_stage()
 		return
@@ -966,7 +1155,7 @@ func apply_target(i:int):
 				progress += 1
 				say("Simge %d/3" % progress)
 				if progress == 3: unlock_exit()
-		3,7:
+		3,7,12:
 			if id == "checkpoint":
 				use_target(t,false)
 				checkpoint = Vector3(0,1.12,-16.8)
@@ -978,6 +1167,9 @@ func apply_target(i:int):
 			elif id == "anchor":
 				if not has_flag("checkpoint"):
 					say("Önce ilk çapayı sabitle.")
+					return
+				if stage==12 and not frozen:
+					say("Tren kumandası yalnız durmuş zamanda çalışır.")
 					return
 				use_target(t)
 				unlock_exit()
@@ -1074,6 +1266,79 @@ func apply_target(i:int):
 				use_target(t)
 				progress+=1
 				if progress>=2: threat_active=true
+		10:
+			if id=="clue_power":
+				use_target(t,false)
+				add_journal("Besleme: önce ana, sonra yedek sigorta. Sinyali yalnız durmuş zamanda aç.")
+			elif id=="signal":
+				if progress!=2 or not frozen:
+					say("İki besleme ve durmuş zaman gerekli.")
+					return
+				use_target(t,false)
+				unlock_exit()
+			else:
+				if not has_flag("clue_power") or id!=["fuse_main","fuse_backup"][mini(progress,1)]:
+					say("Talimat: ana besleme, ardından yedek.")
+					return
+				use_target(t,false)
+				progress+=1
+		11:
+			if id=="shelter":
+				if progress<2:
+					say("İki acil lamba yanmadan sığınak açılmaz.")
+					return
+				use_target(t,false)
+				threat_active=false
+				apparition.hide()
+				unlock_exit()
+			else:
+				use_target(t,false)
+				progress+=1
+				var light=OmniLight3D.new()
+				light.light_color=Color("#a1e6da")
+				light.light_energy=2.3
+				light.omni_range=5.0
+				world.add_child(light)
+				light.position=t.pos+Vector3.UP
+				apparition.hide()
+				shadow_cooldown=6.0
+				add_journal("Acil lamba yandı. Gölge kısa süreliğine geri çekildi.")
+		13:
+			if id=="clue_rail":
+				use_target(t,false)
+				add_journal("Hat haritası: kuzey (B) → batı (A) → doğu (C). Merkez sinyali donmuş zamanda.")
+			elif id=="control":
+				if progress<3 or not frozen:
+					say("Doğru ray rotası ve durmuş zaman gerekli.")
+					return
+				use_target(t,false)
+				unlock_exit()
+			else:
+				if not has_flag("clue_rail"):
+					say("Hat haritasını oku.")
+					return
+				if progress>=3 or id!=RAIL_ORDER[progress]:
+					reset_sequence(RAIL_ORDER)
+					say("Makaslar yanlış hatta. Rota sıfırlandı.")
+					return
+				use_target(t,false)
+				progress+=1
+		14:
+			if id=="terminus":
+				if progress<3 or not frozen:
+					say("Üç bilet ve durmuş zaman gerekli.")
+					return
+				use_target(t,false)
+				threat_active=false
+				apparition.hide()
+				add_journal("03:20. Tren durdu. Yolcular kayboldu; rüyaların kaynağı hâlâ ileride.")
+				unlock_exit()
+			else:
+				use_target(t)
+				progress+=1
+				threat_active=true
+				tension=minf(1.0,tension+.22)
+				add_journal(t.title+": Hatıra yeniden birleşti.")
 	refresh()
 
 func toggle_time():
@@ -1108,7 +1373,7 @@ func _physics_process(delta):
 			reset_player("Güvenlik ışığına yakalandın. Onarılan devreler korundu.")
 			break
 	if not frozen:
-		tension = move_toward(tension, 1.0 if stage in [1,2,4,5,8,9] and not solved else 0.0, delta*0.035)
+		tension = move_toward(tension, 1.0 if stage in [1,2,4,5,8,9,11,14] and not solved else 0.0, delta*0.035)
 		shadow_cooldown = maxf(0.0,shadow_cooldown-delta)
 		if is_instance_valid(apparition) and not solved:
 			if threat_active:
@@ -1160,7 +1425,7 @@ func _physics_process(delta):
 		sorted.sort_custom(func(a,b): return a.position.distance_squared_to(player.position)<b.position.distance_squared_to(player.position))
 		for lamp_node in lamps:
 			lamp_node.shadow_enabled=lamp_node in sorted.slice(0,1 if graphics_quality==0 else 2)
-	if not frozen and not solved and stage in [1,4,5,8,9]:
+	if not frozen and not solved and stage in [1,4,5,8,9,11,14]:
 		dread_cooldown-=delta
 		if dread_cooldown<=0 and tension>.32:
 			dread_cooldown=17.0
@@ -1203,7 +1468,7 @@ func _physics_process(delta):
 	camera_bob=lerpf(camera_bob,sin(bob_clock)*amplitude,minf(1.0,delta*10))
 	camera.position.y=.6+camera_bob
 	if is_instance_valid(audio):
-		audio.motion(Vector2(travel.x,travel.z).length(),player.is_on_floor(),absf(player.position.x)<1.35 and stage not in [3,5,7,8],tension,frozen,delta)
+		audio.motion(Vector2(travel.x,travel.z).length(),player.is_on_floor(),absf(player.position.x)<1.35 and stage not in [3,5,7,8,10,11,12,13,14],tension,frozen,delta)
 	if player.position.y < -4:
 		reset_player("Rüya çöktü. Yeniden dene.")
 	note_time -= delta
@@ -1224,7 +1489,7 @@ func reset_player(message:String):
 	say(message)
 
 func refresh():
-	hud.text = "%02d/10  %s  •  SV %d  •  XP %d" % [stage+1,TITLES[stage],1+floori(xp/200.0),xp]
+	hud.text = "%s  •  %02d/15  %s  •  SV %d  •  XP %d" % ["HOTEL" if stage<10 else "METRO",stage+1,TITLES[stage],1+floori(xp/200.0),xp]
 	energy_bar.max_value = 5.0+skill_time
 	energy_bar.value = energy
 	if is_instance_valid(skill_info):
@@ -1377,7 +1642,7 @@ func make_menu(root:Control):
 	menu.add_child(center)
 	var col = VBoxContainer.new()
 	col.custom_minimum_size = Vector2(540,0)
-	col.add_theme_constant_override("separation",14)
+	col.add_theme_constant_override("separation",8)
 	center.add_child(col)
 	menu_title = Label.new()
 	menu_title.text = "DREAM HUNTER"
@@ -1391,9 +1656,19 @@ func make_menu(root:Control):
 	col.add_child(menu_info)
 	continue_button = Button.new()
 	continue_button.text = "DEVAM ET"
-	continue_button.custom_minimum_size = Vector2(540,70)
+	continue_button.custom_minimum_size = Vector2(540,54)
 	continue_button.pressed.connect(resume_game)
 	col.add_child(continue_button)
+	var worlds=HBoxContainer.new()
+	col.add_child(worlds)
+	hotel_button=Button.new()
+	hotel_button.custom_minimum_size=Vector2(265,58)
+	hotel_button.pressed.connect(select_world.bind(0))
+	worlds.add_child(hotel_button)
+	metro_button=Button.new()
+	metro_button.custom_minimum_size=Vector2(265,58)
+	metro_button.pressed.connect(select_world.bind(1))
+	worlds.add_child(metro_button)
 	var restart = Button.new()
 	restart.text = "YENİ OYUN"
 	restart.custom_minimum_size = Vector2(540,64)
@@ -1405,6 +1680,8 @@ func make_menu(root:Control):
 			return
 		new_confirm=false
 		stage=0
+		frontier=0
+		saved_anchors.clear()
 		xp=0
 		skill_time=0
 		skill_recovery=0
@@ -1445,11 +1722,23 @@ func show_menu(mode:String):
 	clear_touch_state()
 	journal_panel.hide()
 	skill_menu.hide()
-	menu_title.text = "ENDLESS HOTEL" if mode=="finished" else ("DURAKLATILDI" if mode=="pause" else "DREAM HUNTER")
-	menu_info.text = "10/10 tamamlandı • %d XP" % xp if finished else "%02d/10 • %s • %d XP" % [stage+1,TITLES[stage],xp]
+	menu_title.text = "İKİ RÜYA TAMAMLANDI" if mode=="finished" else ("DURAKLATILDI" if mode=="pause" else "DREAM HUNTER")
+	menu_info.text = "%d/15 tamamlandı • %d XP" % [frontier,xp] if finished else "%02d/15 • %s • %d XP" % [stage+1,TITLES[stage],xp]
+	hotel_button.text="ENDLESS HOTEL  %d/10" % mini(frontier,10)
+	metro_button.text="LOST METRO  %d/5" % clampi(frontier-10,0,5) if frontier>=10 else "LOST METRO • KİLİTLİ"
+	metro_button.disabled=frontier<10
 	continue_button.visible = not finished
 	menu.show()
 	Input.mouse_mode=Input.MOUSE_MODE_VISIBLE
+
+func select_world(index:int):
+	if index==1 and frontier<10: return
+	if parkour_saved: saved_anchors[stage]=true
+	stage = (frontier if frontier<10 else 0) if index==0 else (frontier if frontier<15 else 10)
+	parkour_saved=saved_anchors.has(stage)
+	save_game()
+	build_stage()
+	resume_game()
 
 func resume_game():
 	if finished: return

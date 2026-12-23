@@ -1,8 +1,8 @@
-# DREAM HUNTER — Endless Hotel 0.6.0
+# DREAM HUNTER — Endless Hotel + Lost Metro 0.7.0
 Native Godot 4 / offline Android ARM64 horizontal first-person dream adventure.
 Development build, not a finished game. WASD / mouse / E interact / F freeze /
 Space jump on PC; left drag moves, right drag looks and on-screen buttons act on Android.
-Five chapters: Reception, Clock Hall, Lost Guest, Broken Floor, Awakening.
+First five chapters: Reception, Clock Hall, Lost Guest, Broken Floor, Awakening.
 Checkpoints save chapter and XP locally. The first Broken Floor anchor also persists across restarts. No runtime network calls.
 
 ## Build / test
@@ -71,3 +71,16 @@ not constitute proof of a native engine fix; POCO testing is still required.
 13. Expand hotel to 10 chapters and unify story (100 chapters total)
 14. Accessibility, stability, battery and 60–120 FPS optimization
 15. End-to-end testing, signing and release
+
+## 0.7.0 Lost Metro (chapters 11–15)
+* Last Station: ordered power restoration and freeze-only signal.
+* Dark Tunnel: emergency lamps temporarily repel a pursuing shadow; shelter unlocks after both.
+* Ghost Train: five collision-enabled wagon roofs and a moving, freezeable wagon bridge; persistent anchor.
+* Control Center: route diagram clue, ordered switches and reset on error, freeze-only central signal.
+* Endless Line: three memory tickets, pursuing shadow, final frozen driver panel.
+Two-world selector resumes the unlocked campaign frontier; completed worlds can be replayed without duplicate XP.
+Existing 0.6 completed saves (stage 10) open Lost Metro directly, provided the installed signing certificate permits an in-place update or the save file is otherwise retained.
+Three new imported CC0 industrial props, original station architecture and wagon shells.
+Current content: 2 of 10 worlds begun and 15 of 100 target chapters; 15-stage roadmap retained.
+
+CI caches the development signing certificate for future builds; it is not production signing and cache eviction can prevent updates. Pre-0.7 test builds used transient certificates.

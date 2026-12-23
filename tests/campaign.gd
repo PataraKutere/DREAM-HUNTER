@@ -147,7 +147,7 @@ func run():
 	game.toggle_time()
 	use("wake")
 	use("exit")
-	check(game.finished and game.xp==1000,"ten chapter campaign completion")
+	check(not game.finished and game.stage==10 and game.frontier==10 and game.xp==1000,"ten hotel chapters unlock metro")
 	var config=ConfigFile.new()
 	check(config.load(game.SAVE)==OK and config.get_value("game","stage")==10 and config.get_value("game","skill_time")==1,"persistent completion and skill")
 	DirAccess.remove_absolute(game.SAVE)

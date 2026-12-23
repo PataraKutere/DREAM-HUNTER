@@ -26,3 +26,9 @@ encoded to Ogg Vorbis before import. No third-party audio samples are used.
 * Vintage Grandfather Clock 01 — James Ray Cock / Yann Kervran — https://polyhaven.com/a/vintage_grandfather_clock_01
 * Wooden Crate 01 — James Ray Cock — https://polyhaven.com/a/wooden_crate_01
 * Worn Tile Floor — https://polyhaven.com/a/worn_tile_floor
+
+## 0.7.0 Lost Metro additions (CC0)
+* Utility Box 02 — James Ray Cock — https://polyhaven.com/a/utility_box_02
+* Power Box 01 — https://polyhaven.com/a/power_box_01
+* Barrel 02 — Jorge Camacho — https://polyhaven.com/a/Barrel_02
+Metro station geometry, track elements and moving wagon shells are original procedural meshes; not scanned train models.

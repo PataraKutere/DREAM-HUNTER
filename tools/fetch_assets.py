@@ -7,7 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 root = Path(__file__).resolve().parents[1] / "assets"
 def get(url):
-    req = urllib.request.Request(url, headers={"User-Agent":"DreamHunter/0.6.0 (asset build)"})
+    req = urllib.request.Request(url, headers={"User-Agent":"DreamHunter/0.7.0 (asset build)"})
     with urllib.request.urlopen(req, timeout=60) as response:
         return response.read()
 def fetch(path, entry):
@@ -31,7 +31,7 @@ def texture(name):
         fetch(root/name/filename,info[key]["1k"]["jpg"])
 if __name__ == "__main__":
     with ThreadPoolExecutor(max_workers=5) as pool:
-        jobs = [pool.submit(model,n) for n in ["Sofa_01","ArmChair_01","WoodenTable_02","WoodenTable_03","ClassicConsole_01","GothicCabinet_01","GothicBed_01","Shelf_01","painted_wooden_chair_02","vintage_suitcase","vintage_grandfather_clock_01","wooden_crate_01"]]
+        jobs = [pool.submit(model,n) for n in ["Sofa_01","ArmChair_01","WoodenTable_02","WoodenTable_03","ClassicConsole_01","GothicCabinet_01","GothicBed_01","Shelf_01","painted_wooden_chair_02","vintage_suitcase","vintage_grandfather_clock_01","wooden_crate_01","utility_box_02","Barrel_02","power_box_01"]]
         jobs += [pool.submit(texture,n) for n in ["wood_floor","painted_plaster_wall","dirty_carpet","worn_tile_floor"]]
         for job in jobs:
             job.result()

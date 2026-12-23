@@ -11,19 +11,19 @@ func run():
 	var game=load("res://hotel.tscn").instantiate()
 	root.add_child(game)
 	await process_frame
-	for asset in ["GothicCabinet_01","GothicBed_01","Shelf_01","painted_wooden_chair_02","vintage_suitcase","vintage_grandfather_clock_01","wooden_crate_01"]:
+	for asset in ["GothicCabinet_01","GothicBed_01","Shelf_01","painted_wooden_chair_02","vintage_suitcase","vintage_grandfather_clock_01","wooden_crate_01","utility_box_02","power_box_01","Barrel_02"]:
 		check(game.asset_scene(asset)!=null,"imported CC0 "+asset)
 	check(game.materials.tile.albedo_texture!=null and game.materials.tile.normal_texture!=null,"tile PBR")
 	var count=0
 	var batches=0
-	for level in range(10):
+	for level in range(15):
 		game.stage=level
 		game.build_stage()
 		check(game.static_count>game.batch_count and game.batch_count>0,"static render batches chapter %d: %d -> %d" % [level+1,game.static_count,game.batch_count])
 		count+=game.static_count
 		batches+=game.batch_count
 		await process_frame
-	print("STRUCTURAL METRIC: ",count," eligible static meshes -> ",batches," multi-mesh groups across ten chapters")
+	print("STRUCTURAL METRIC: ",count," eligible static meshes -> ",batches," multi-mesh groups across fifteen chapters")
 	check(game.scene_cache.size()>=12,"model scenes cached")
 	game.stage=0
 	game.build_stage()
@@ -45,7 +45,7 @@ func run():
 	game.toggle_time()
 	check(body.freeze,"time freezes rigid body")
 	var stopped=body.position
-	for i in range(10): await physics_frame
+	for i in range(15): await physics_frame
 	check(body.position.distance_to(stopped)<.05,"frozen body stable")
 	game.toggle_time()
 	check(not body.freeze,"time resumes rigid body")
