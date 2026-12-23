@@ -41,6 +41,8 @@ var note = ""
 var note_time = 0.0
 var finished = false
 var hud_elapsed = 0.0
+var tension = 0.0
+var apparition: Node3D
 
 func _ready():
 	load_game()
@@ -167,6 +169,8 @@ func floor_piece(z:float,length:float,width = 8.0):
 func build_stage():
 	clear_touch_state()
 	hud_elapsed = 0.0
+	tension = 0.0
+	apparition = null
 	if is_instance_valid(world):
 		remove_child(world)
 		world.queue_free()
@@ -237,6 +241,9 @@ func build_stage():
 			target(Vector3(2.3,1,-7),"memory2","Ses")
 			target(Vector3(-2.3,1,-12),"memory3","İsim")
 			model("Sofa_01",Vector3(2.5,0,-4))
+	# A distant silhouette vanishes as the player approaches; no collision.
+	if stage in [1,2,4]:
+		apparition = box(Vector3(2.8,0.9,exit_z+2.0),Vector3(0.42,1.8,0.28),"black",false)
 	player = CharacterBody3D.new()
 	var shape = CollisionShape3D.new()
 	var cap = CapsuleShape3D.new()
@@ -345,8 +352,14 @@ func _physics_process(delta):
 		h.position.x = sin(clock*1.7)*2.3
 		if not frozen and player.position.distance_to(h.position+Vector3(0,0.8,0)) < 0.9:
 			reset_player("Güvenlik ışığına yakalandın.")
+	if not frozen:
+		tension = move_toward(tension, 1.0 if stage in [1,2,4] and not solved else 0.0, delta*0.035)
+	if is_instance_valid(apparition) and apparition.visible and player.position.distance_to(apparition.position) < 4.0:
+		apparition.hide()
+		say("Bir anlığına yalnız olmadığını hissettin.",4.0)
 	for i in range(lamps.size()):
-		lamps[i].light_energy = 1.4 + 0.3*sin(clock*1.9+i*2.1)
+		var flicker = pow(maxf(0.0,sin(clock*8.0+i*2.1)),12.0)
+		lamps[i].light_energy = maxf(0.2,1.4 + 0.3*sin(clock*1.9+i*2.1)-tension*flicker)
 	var axis = move_axis
 	axis += Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_S))-float(Input.is_physical_key_pressed(KEY_W)))
 	axis = axis.limit_length()
