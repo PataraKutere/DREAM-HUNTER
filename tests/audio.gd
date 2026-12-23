@@ -18,7 +18,7 @@ func run():
 		check(sound.players[key].stream is AudioStreamOggVorbis,"imported clip "+key)
 	var initial = sound.players.hotel_air.get_instance_id()
 	for i in range(20):
-		game.stage = i%5
+		game.stage = i%10
 		game.build_stage()
 		sound.motion(1.7,true,i%2==0,.9,false,1.0)
 		game.toggle_time()

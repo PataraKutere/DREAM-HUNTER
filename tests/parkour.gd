@@ -28,10 +28,21 @@ func run():
 	game=load("res://hotel.tscn").instantiate()
 	root.add_child(game)
 	await process_frame
-	game.stage=3
+	for level in [3,7]:
+		await traverse(level)
+	game.audio.stop_all()
+	await create_timer(1.0).timeout
+	game.queue_free()
+	await process_frame
+	quit()
+func traverse(level:int):
+	game.stage=level
+	game.parkour_saved=false
 	game.build_stage()
 	for i in range(20): await physics_frame
 	var waypoints=[Vector3(0,0,-2.2),Vector3(0.55,0,-4),Vector3(-0.55,0,-6.6),Vector3(0.55,0,-9.2),Vector3(-0.55,0,-11.8),Vector3(0.55,0,-14.4),Vector3(0,0,-16.8)]
+	if level==7:
+		for j in range(waypoints.size()): waypoints[j].x *= -1.0
 	for j in range(waypoints.size()):
 		await drive(waypoints[j],j>0)
 	use("checkpoint")
@@ -40,11 +51,6 @@ func run():
 	var bridge=game.platform.position
 	await drive(bridge,true)
 	await drive(Vector3(0,0,-22.5),true)
-	await drive(Vector3(0,0,-23.7),false)
+	await drive(Vector3(0,0,-24.7 if level==7 else -23.7),false)
 	use("anchor")
-	check(game.solved and game.falls==0,"parkour completed without falls")
-	game.audio.stop_all()
-	await create_timer(1.0).timeout
-	game.queue_free()
-	await process_frame
-	quit()
+	check(game.solved and game.falls==0,"parkour completed without falls chapter %d" % (level+1))

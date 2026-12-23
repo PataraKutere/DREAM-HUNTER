@@ -1,4 +1,4 @@
-# DREAM HUNTER — Endless Hotel 0.4.0
+# DREAM HUNTER — Endless Hotel 0.5.0
 Native Godot 4 / offline Android ARM64 horizontal first-person dream adventure.
 Development build, not a finished game. WASD / mouse / E interact / F freeze /
 Space jump on PC; left drag moves, right drag looks and on-screen buttons act on Android.
@@ -13,7 +13,7 @@ Vulkan Mobile builds only. See assets/LICENSES.md for art provenance.
 Actual device FPS, touchscreen usability, sound quality and visual polish are
 not validated by headless tests.
 
-## 0.4.0 chapter design
+## 0.5.0 chapter design
 * Reception: register -> room card -> service bell.
 * Clock Hall: two moving sensors and independent frozen circuit repairs.
 * Lost Guest: letter clue, three symbols, wrong-order recovery without losing the clue.
@@ -21,10 +21,18 @@ not validated by headless tests.
 * Awakening: three memories, line-of-sight shadow pursuit, and a final frozen clock.
 The journal records current-chapter clues and pauses simulation while open.
 Doors open physically; interaction requires facing a target within reach and an unobstructed ray.
-The five distinct floorplans remain development environments, not final hotel art.
+The ten distinct floorplans remain development environments, not final hotel art.
 
 Automated checks: campaign state and saves, actual parkour traversal, audio lifecycle,
 imported visual assets and camera-facing interactions, obstruction and checkpoint restore.
+
+## 0.5.0 expansion
+Chapters 6–10: valve pressure sequence, reusable archive keypad (3173), elevated
+shaft parkour with saved anchor, freeze-only mirror seals and final echo sequence.
+Previous completed 0.4 saves resume at chapter six. Level advances every 200 XP.
+New speed and focus upgrades, persisted sensitivity, dynamic joystick, menu,
+pause and destructive-new-game confirmation. Tests include 10-chapter completion,
+both physical parkour courses, touch tracking, persistence and menu pause.
 
 ## Android audio stability
 Godot upstream issue #126555 confirms an Android WAV mixer crash in 4.8, including MT6897.

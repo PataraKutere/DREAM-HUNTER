@@ -89,6 +89,41 @@ func run():
 	game.toggle_journal()
 	game.interact()
 	check(game.solved,"final clock via real interaction")
+	game.stage=5
+	game.build_stage()
+	await aim("clue_valve",Vector3(0,.86,1.4))
+	game.interact()
+	for id in ["valve_cold","valve_hot","valve_steam"]:
+		await aim(id,Vector3(0,.86,1.4))
+		if id=="valve_steam": game.toggle_time()
+		game.interact()
+	check(game.solved,"laundry via real interaction")
+	game.stage=6
+	game.build_stage()
+	await aim("clue_archive",Vector3(0,.86,1.4))
+	game.interact()
+	for id in ["digit_3","digit_1","digit_7","digit_3"]:
+		await aim(id,Vector3(0,.86,1.4))
+		game.interact()
+	check(game.solved,"archive via real interaction")
+	game.stage=8
+	game.build_stage()
+	game.toggle_time()
+	for id in ["seal_a","seal_b"]:
+		await aim(id,Vector3(0,.86,1.4))
+		game.interact()
+	check(game.solved,"mirror seals via real interaction")
+	game.stage=9
+	game.build_stage()
+	await aim("clue_echo",Vector3(0,.86,1.4))
+	game.interact()
+	for id in ["echo_home","echo_voice","echo_name"]:
+		await aim(id,Vector3(0,.86,1.4))
+		game.interact()
+	await aim("wake",Vector3(0,.86,1.4))
+	game.toggle_time()
+	game.interact()
+	check(game.solved,"ending via real interaction")
 	game.audio.stop_all()
 	await create_timer(1.0).timeout
 	game.queue_free()
