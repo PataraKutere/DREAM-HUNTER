@@ -23,7 +23,10 @@ func run():
 	game.build_stage()
 	use("exit")
 	check(game.stage == 0,"locked exit blocks progress")
-	use("key")
+	game.player.position = Vector3(-2.4,0.94,-1.7)
+	await process_frame
+	check(game.nearest() >= 0 and game.targets[game.nearest()].id == "key","camera-facing interaction")
+	game.interact()
 	check(game.solved,"reception key")
 	use("exit")
 	check(game.stage == 1 and game.xp == 100,"chapter one reward")
@@ -41,6 +44,14 @@ func run():
 	check(game.solved,"correct symbol sequence")
 	use("exit")
 	check(game.stage == 3,"parkour scene")
+	await physics_frame
+	for i in range(12):
+		await physics_frame
+	check(game.player.is_on_floor(),"player lands on starting floor")
+	game.jump_request = true
+	await physics_frame
+	await physics_frame
+	check(game.player.velocity.y > 0.0,"jump applies vertical velocity")
 	game.player.position.y = -5
 	await physics_frame
 	await physics_frame

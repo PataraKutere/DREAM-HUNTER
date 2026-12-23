@@ -271,7 +271,7 @@ func nearest() -> int:
 		if t.used:
 			continue
 		var d = camera.global_position.distance_to(t.pos)
-		if d < dist and -camera.global_transform.basis.z.dot((t.pos-camera.global_position).normalized()) < -0.22:
+		if d < dist and -camera.global_transform.basis.z.dot((t.pos-camera.global_position).normalized()) > 0.22:
 			best = i
 			dist = d
 	return best
