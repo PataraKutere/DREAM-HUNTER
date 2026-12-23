@@ -310,7 +310,8 @@ func apply_target(i:int):
 			return
 	t.used = true
 	progress += 1
-	cue.play()
+	if is_instance_valid(cue):
+		cue.play()
 	var needed = 3 if stage in [2,4] else 1
 	solved = progress >= needed
 	say("Kapı açıldı. Asansöre ilerle." if solved else "%d/%d anı" % [progress, needed])
@@ -323,7 +324,8 @@ func toggle_time():
 		say("Zaman gücü yenileniyor.")
 		return
 	frozen = not frozen
-	cue.play()
+	if is_instance_valid(cue):
+		cue.play()
 	say("Zaman dondu." if frozen else "Zaman akıyor.")
 
 func _physics_process(delta):
@@ -373,6 +375,9 @@ func refresh():
 	hint.text = "ETKİLEŞ: "+targets[i].title if i >= 0 else "·"
 
 func make_audio():
+	# Temporary Android crash isolation: avoid native WAV playback until device validation.
+	if OS.has_feature("android"):
+		return
 	cue = AudioStreamPlayer.new()
 	add_child(cue)
 	cue.stream = synth(0.3,440,false)
