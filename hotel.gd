@@ -11,6 +11,10 @@ const STORIES = [
 ]
 var stage = 0
 var xp = 0
+var skill_time = 0
+var skill_recovery = 0
+var skill_points = 0
+var skill_menu: PanelContainer
 var solved = false
 var progress = 0
 var energy = 5.0
@@ -56,11 +60,17 @@ func load_game():
 	if c.load(SAVE) == OK:
 		stage = clampi(int(c.get_value("game","stage",0)),0,5)
 		xp = maxi(0,int(c.get_value("game","xp",0)))
+		skill_time = clampi(int(c.get_value("game","skill_time",0)),0,3)
+		skill_recovery = clampi(int(c.get_value("game","skill_recovery",0)),0,3)
+		skill_points = maxi(0,int(c.get_value("game","skill_points",0)))
 
 func save_game():
 	var c = ConfigFile.new()
 	c.set_value("game","stage",stage)
 	c.set_value("game","xp",xp)
+	c.set_value("game","skill_time",skill_time)
+	c.set_value("game","skill_recovery",skill_recovery)
+	c.set_value("game","skill_points",skill_points)
 	return c.save(SAVE)
 
 func make_materials():
@@ -182,7 +192,7 @@ func build_stage():
 	solved = false
 	progress = 0
 	frozen = false
-	energy = 5.0
+	energy = 5.0 + skill_time
 	clock = 0
 	note = ""
 	finished = stage >= TITLES.size()
@@ -304,6 +314,7 @@ func apply_target(i:int):
 			return
 		stage += 1
 		xp += 100
+		skill_points += 1
 		save_game()
 		build_stage()
 		return
@@ -346,7 +357,7 @@ func _physics_process(delta):
 		if energy <= 0:
 			frozen = false
 	else:
-		energy = minf(5,energy+delta*0.45)
+		energy = minf(5.0+skill_time,energy+delta*(0.45+skill_recovery*0.12))
 		clock += delta
 	for h in hazards:
 		h.position.x = sin(clock*1.7)*2.3
@@ -424,6 +435,21 @@ func synth(duration:float,hz:float,looping:bool) -> AudioStreamWAV:
 		audio.loop_end = n
 	return audio
 
+func upgrade_skill(which: String):
+	if skill_points <= 0:
+		say("Yetenek puanı yok.")
+		return
+	if which == "time" and skill_time < 3:
+		skill_time += 1
+	elif which == "recovery" and skill_recovery < 3:
+		skill_recovery += 1
+	else:
+		say("Yetenek en yüksek seviyede.")
+		return
+	skill_points -= 1
+	save_game()
+	say("Yetenek geliştirildi.")
+
 func make_ui():
 	var layer = CanvasLayer.new()
 	add_child(layer)
@@ -450,6 +476,19 @@ func make_ui():
 	make_button(root,"ETKİLEŞ",Vector2(1060,480),interact)
 	make_button(root,"ZAMAN",Vector2(1060,570),toggle_time)
 	make_button(root,"ZIPLA",Vector2(880,570),func(): jump_request = true)
+	make_button(root,"YETENEK",Vector2(1060,100),func(): skill_menu.visible = not skill_menu.visible)
+	skill_menu = PanelContainer.new()
+	skill_menu.position = Vector2(760,185)
+	root.add_child(skill_menu)
+	var skills = VBoxContainer.new()
+	skill_menu.add_child(skills)
+	for item in [["Zaman kapasitesi +1 sn","time"],["Yenilenme hızı +0.12","recovery"]]:
+		var skill_button = Button.new()
+		skill_button.text = item[0]
+		skill_button.custom_minimum_size = Vector2(300,65)
+		skills.add_child(skill_button)
+		skill_button.pressed.connect(upgrade_skill.bind(item[1]))
+	skill_menu.hide()
 	var joystick = Label.new()
 	joystick.text = "◀   ↑   ▶\n      ↓"
 	joystick.position = Vector2(50,520)
@@ -463,7 +502,7 @@ func make_ui():
 	b.text = "YENİ OYUN"
 	b.custom_minimum_size = Vector2(320,90)
 	menu.add_child(b)
-	b.pressed.connect(func(): stage=0; xp=0; save_game(); build_stage())
+	b.pressed.connect(func(): stage=0; xp=0; skill_time=0; skill_recovery=0; skill_points=0; save_game(); build_stage())
 	menu.hide()
 
 func make_button(root:Control,label:String,pos:Vector2,action:Callable):
