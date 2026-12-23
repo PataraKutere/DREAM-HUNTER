@@ -40,6 +40,7 @@ var ambience: AudioStreamPlayer
 var note = ""
 var note_time = 0.0
 var finished = false
+var hud_elapsed = 0.0
 
 func _ready():
 	load_game()
@@ -164,6 +165,8 @@ func floor_piece(z:float,length:float,width = 8.0):
 	box(Vector3(0,0.005,z),Vector3(minf(width-0.2,2.7),0.018,length-0.05),"rug",false)
 
 func build_stage():
+	clear_touch_state()
+	hud_elapsed = 0.0
 	if is_instance_valid(world):
 		remove_child(world)
 		world.queue_free()
@@ -361,7 +364,10 @@ func _physics_process(delta):
 	if player.position.y < -4:
 		reset_player("Rüya çöktü. Yeniden dene.")
 	note_time -= delta
-	refresh()
+	hud_elapsed += delta
+	if hud_elapsed >= 0.1:
+		hud_elapsed = 0.0
+		refresh()
 
 func reset_player(message:String):
 	player.position = spawn_point
@@ -456,6 +462,25 @@ func make_button(root:Control,label:String,pos:Vector2,action:Callable):
 	b.focus_mode = Control.FOCUS_NONE
 	root.add_child(b)
 	b.button_down.connect(action)
+
+func clear_touch_state():
+	move_id = -1
+	look_id = -1
+	move_axis = Vector2.ZERO
+	jump_request = false
+
+func _notification(what):
+	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
+		clear_touch_state()
+
+func _input(event):
+	# Release tracking must also run when a UI button consumes the touch.
+	if event is InputEventScreenTouch and not event.pressed:
+		if event.index == move_id:
+			move_id = -1
+			move_axis = Vector2.ZERO
+		if event.index == look_id:
+			look_id = -1
 
 func _unhandled_input(event):
 	if finished:
