@@ -18,6 +18,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - uses: android-actions/setup-android@v3
       - name: Install Godot and Android templates
         run: |
           set -eux
@@ -26,11 +27,11 @@ jobs:
           unzip -q godot.zip
           sudo install "Godot_v${V}-stable_linux.x86_64" /usr/local/bin/godot
           curl -fL --retry 3 "https://github.com/godotengine/godot-builds/releases/download/${V}-stable/Godot_v${V}-stable_export_templates.tpz" -o templates.zip
-          unzip -q templates.zip
+          unzip -q templates.zip "templates/android_*" "templates/version.txt"
           mkdir -p "$HOME/.local/share/godot/export_templates/${V}.stable" "$HOME/.config/godot" "$HOME/.android"
           cp -r templates/* "$HOME/.local/share/godot/export_templates/${V}.stable/"
           sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
-          keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+          test -f "$HOME/.android/debug.keystore" || keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           cat > "$HOME/.config/godot/editor_settings-4.4.tres" <<SETTINGS
           [gd_resource type="EditorSettings" format=3]
           [resource]
