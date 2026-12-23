@@ -35,6 +35,8 @@ var move_id = -1
 var move_origin = Vector2.ZERO
 var move_axis = Vector2.ZERO
 var jump_request = false
+var jump_buffer = 0.0
+var ground_grace = 0.0
 var hud: Label
 var hint: Label
 var status: Label
@@ -377,13 +379,22 @@ func _physics_process(delta):
 	player.rotation.y = yaw
 	camera.rotation.x = pitch
 	var v = player.transform.basis * Vector3(axis.x,0,axis.y)
-	player.velocity.x = v.x*4.2
-	player.velocity.z = v.z*4.2
-	if not player.is_on_floor():
-		player.velocity.y -= 14.0*delta
-	elif jump_request:
-		player.velocity.y = 5.9
+	var acceleration = 30.0 if player.is_on_floor() else 14.0
+	player.velocity.x = move_toward(player.velocity.x,v.x*4.2,acceleration*delta)
+	player.velocity.z = move_toward(player.velocity.z,v.z*4.2,acceleration*delta)
+	if jump_request:
+		jump_buffer = 0.12
 	jump_request = false
+	jump_buffer = maxf(0.0,jump_buffer-delta)
+	if player.is_on_floor():
+		ground_grace = 0.10
+	else:
+		ground_grace = maxf(0.0,ground_grace-delta)
+		player.velocity.y -= 14.0*delta
+	if jump_buffer > 0.0 and ground_grace > 0.0:
+		player.velocity.y = 5.9
+		jump_buffer = 0.0
+		ground_grace = 0.0
 	player.move_and_slide()
 	if player.position.y < -4:
 		reset_player("Rüya çöktü. Yeniden dene.")
@@ -396,6 +407,8 @@ func _physics_process(delta):
 func reset_player(message:String):
 	player.position = spawn_point
 	player.velocity = Vector3.ZERO
+	jump_buffer = 0.0
+	ground_grace = 0.0
 	say(message)
 
 func refresh():
@@ -520,6 +533,8 @@ func clear_touch_state():
 	look_id = -1
 	move_axis = Vector2.ZERO
 	jump_request = false
+	jump_buffer = 0.0
+	ground_grace = 0.0
 
 func _notification(what):
 	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_APPLICATION_FOCUS_OUT:
