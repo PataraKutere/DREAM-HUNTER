@@ -16,3 +16,13 @@ at runtime. Procedural hotel architecture and synthesized sounds are original.
 
 The original procedural foley is generated offline by tools/build_audio.py and
 encoded to Ogg Vorbis before import. No third-party audio samples are used.
+
+## 0.6.0 additions (CC0)
+* Gothic Cabinet 01 — Kirill Sannikov — https://polyhaven.com/a/GothicCabinet_01
+* Gothic Bed 01 — Kirill Sannikov — https://polyhaven.com/a/GothicBed_01
+* Shelf 01 — Gabriel Radić — https://polyhaven.com/a/Shelf_01
+* Painted Wooden Chair 02 — Kirill Sannikov — https://polyhaven.com/a/painted_wooden_chair_02
+* Vintage Suitcase — https://polyhaven.com/a/vintage_suitcase
+* Vintage Grandfather Clock 01 — James Ray Cock / Yann Kervran — https://polyhaven.com/a/vintage_grandfather_clock_01
+* Wooden Crate 01 — James Ray Cock — https://polyhaven.com/a/wooden_crate_01
+* Worn Tile Floor — https://polyhaven.com/a/worn_tile_floor

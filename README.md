@@ -1,4 +1,4 @@
-# DREAM HUNTER — Endless Hotel 0.5.0
+# DREAM HUNTER — Endless Hotel 0.6.0
 Native Godot 4 / offline Android ARM64 horizontal first-person dream adventure.
 Development build, not a finished game. WASD / mouse / E interact / F freeze /
 Space jump on PC; left drag moves, right drag looks and on-screen buttons act on Android.
@@ -13,7 +13,7 @@ Vulkan Mobile builds only. See assets/LICENSES.md for art provenance.
 Actual device FPS, touchscreen usability, sound quality and visual polish are
 not validated by headless tests.
 
-## 0.5.0 chapter design
+## 0.6.0 chapter design
 * Reception: register -> room card -> service bell.
 * Clock Hall: two moving sensors and independent frozen circuit repairs.
 * Lost Guest: letter clue, three symbols, wrong-order recovery without losing the clue.
@@ -26,13 +26,23 @@ The ten distinct floorplans remain development environments, not final hotel art
 Automated checks: campaign state and saves, actual parkour traversal, audio lifecycle,
 imported visual assets and camera-facing interactions, obstruction and checkpoint restore.
 
-## 0.5.0 expansion
+## 0.6.0 expansion
 Chapters 6–10: valve pressure sequence, reusable archive keypad (3173), elevated
 shaft parkour with saved anchor, freeze-only mirror seals and final echo sequence.
 Previous completed 0.4 saves resume at chapter six. Level advances every 200 XP.
 New speed and focus upgrades, persisted sensitivity, dynamic joystick, menu,
 pause and destructive-new-game confirmation. Tests include 10-chapter completion,
 both physical parkour courses, touch tracking, persistence and menu pause.
+
+## 0.6.0 environment pass
+Seven additional CC0 glTF model types, worn tile PBR surface and differentiated
+light palettes. Movable suitcase/crate rigid bodies can be pushed and freeze
+with time. Valves, circuit levers, elevator doors and the shadow have procedural
+motion. The mirror room uses an update-once environment reflection, not planar
+reflections. Static boxes are batched per material and 8m zone while retaining
+collision; imported scenes are cached; shadows are limited to nearest lights.
+Graphics presets use 72/88/100% 3D scale, 88% by default; UI stays native.
+Actual visual quality and FPS still require device profiling.
 
 ## Android audio stability
 Godot upstream issue #126555 confirms an Android WAV mixer crash in 4.8, including MT6897.

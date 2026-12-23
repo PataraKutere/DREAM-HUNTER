@@ -87,12 +87,26 @@ var platform_origin: Vector3
 var stage_width = 8.0
 var stage_length = 20.0
 var light_elapsed = 0.0
+var environment: Environment
+var scene_cache: Dictionary = {}
+var props: Array[Dictionary] = []
+var static_count = 0
+var batch_count = 0
+var shadow_elapsed = 0.0
+var graphics_quality = 1
+var quality_label: Button
+var bob_clock = 0.0
+var camera_bob = 0.0
+var dread_cooldown = 0.0
+var lamp_tint = Color("#ffcc96")
+const PALETTES = [Color("#ffd5a5"),Color("#e1bb8e"),Color("#eac7a1"),Color("#8ca5b5"),Color("#d9ae93"),Color("#a5cbc6"),Color("#dbcba1"),Color("#9cb6d1"),Color("#b6c9e3"),Color("#e3b18c")]
 
 func _ready():
 	load_game()
 	make_materials()
 	make_audio()
 	make_ui()
+	apply_quality()
 	build_stage()
 	if DisplayServer.get_name() != "headless" and not finished: show_menu("home")
 
@@ -108,6 +122,7 @@ func load_game():
 		skill_speed = clampi(int(c.get_value("game","skill_speed",0)),0,3)
 		skill_focus = clampi(int(c.get_value("game","skill_focus",0)),0,3)
 		sensitivity = clampf(float(c.get_value("settings","sensitivity",1.0)),0.5,2.0)
+		graphics_quality = clampi(int(c.get_value("settings","graphics_quality",1)),0,2)
 
 func save_game():
 	var c = ConfigFile.new()
@@ -120,7 +135,8 @@ func save_game():
 	c.set_value("game","skill_speed",skill_speed)
 	c.set_value("game","skill_focus",skill_focus)
 	c.set_value("settings","sensitivity",sensitivity)
-	c.set_value("game","schema",5)
+	c.set_value("settings","graphics_quality",graphics_quality)
+	c.set_value("game","schema",6)
 	return c.save(SAVE)
 
 func make_materials():
@@ -137,6 +153,18 @@ func make_materials():
 	apply_surface("wall","painted_plaster_wall",Color("#a99b88"),0.65)
 	apply_surface("rug","dirty_carpet",Color("#a04b46"),1.6)
 	apply_surface("wood","wood_floor",Color("#6f4b36"),1.4)
+	materials["tile"] = StandardMaterial3D.new()
+	apply_surface("tile","worn_tile_floor",Color.WHITE,0.85)
+	var mirror = StandardMaterial3D.new()
+	mirror.albedo_color = Color("#b5c4d4")
+	mirror.metallic = 1.0
+	mirror.roughness = .16
+	materials["mirror"] = mirror
+	var red = StandardMaterial3D.new()
+	red.albedo_color = Color("#8b2724")
+	red.metallic = .65
+	red.roughness = .43
+	materials["red"] = red
 	var glow = StandardMaterial3D.new()
 	glow.albedo_color = Color("#ffdbac")
 	glow.emission_enabled = true
@@ -178,6 +206,7 @@ func box(pos: Vector3, size: Vector3, mat: String, solid = true) -> Node3D:
 	mi.mesh = mesh
 	mi.material_override = materials[mat]
 	n.add_child(mi)
+	n.set_meta("static_box",true)
 	world.add_child(n)
 	n.position = pos
 	return n
@@ -206,19 +235,25 @@ func lamp(pos:Vector3):
 	world.add_child(shade)
 	shade.position = pos
 	var lamp_light = OmniLight3D.new()
-	lamp_light.light_color = Color("#ffcc96")
+	lamp_light.light_color = lamp_tint
 	lamp_light.light_energy = 1.7
-	lamp_light.omni_range = 6.0
+	lamp_light.omni_range = 5.4
 	lamp_light.shadow_enabled = lamps.size() < 2
 	lamp_light.omni_attenuation = 1.6
 	world.add_child(lamp_light)
 	lamp_light.position = pos
 	lamps.append(lamp_light)
 
+func asset_scene(asset:String) -> PackedScene:
+	if not scene_cache.has(asset):
+		var path = "res://assets/%s/model.gltf" % asset
+		if ResourceLoader.exists(path):
+			scene_cache[asset] = load(path) as PackedScene
+	return scene_cache.get(asset,null)
+
 func model(asset:String,pos:Vector3,rotation_y = 0.0):
-	var path = "res://assets/%s/model.gltf" % asset
-	if ResourceLoader.exists(path):
-		var scene = load(path) as PackedScene
+	var scene = asset_scene(asset)
+	if scene:
 		if scene:
 			var n = scene.instantiate() as Node3D
 			if n:
@@ -227,7 +262,7 @@ func model(asset:String,pos:Vector3,rotation_y = 0.0):
 				n.rotation.y = rotation_y
 				n.name = asset
 				# Approximate collision boxes for imported furniture using source dimensions.
-				var bounds = {"Sofa_01":Vector3(1.57,0.80,0.66),"ArmChair_01":Vector3(0.85,1.06,0.77),"WoodenTable_02":Vector3(0.30,0.42,0.30),"WoodenTable_03":Vector3(1.33,0.83,0.57),"ClassicConsole_01":Vector3(1.54,0.95,0.59)}
+				var bounds = {"Sofa_01":Vector3(1.57,0.80,0.66),"ArmChair_01":Vector3(0.85,1.06,0.77),"WoodenTable_02":Vector3(0.30,0.42,0.30),"WoodenTable_03":Vector3(1.33,0.83,0.57),"ClassicConsole_01":Vector3(1.54,0.95,0.59),"GothicCabinet_01":Vector3(1.72,2.36,1.02),"GothicBed_01":Vector3(1.50,1.54,2.05),"Shelf_01":Vector3(1.01,2.09,.52),"painted_wooden_chair_02":Vector3(.66,1.27,.65),"vintage_grandfather_clock_01":Vector3(.65,2.20,.48)}
 				if asset == "WoodenTable_02":
 					n.scale = Vector3.ONE*2.0
 				if bounds.has(asset):
@@ -249,6 +284,144 @@ func model(asset:String,pos:Vector3,rotation_y = 0.0):
 	for x in [-0.6,0.6]:
 		box(pos+Vector3(x,0.78,0),Vector3(0.12,0.36,0.65),"wood",false)
 
+func model_bounds(node:Node3D) -> AABB:
+	var result = AABB()
+	var found = false
+	for child in node.find_children("*","MeshInstance3D",true,false):
+		var mesh_node = child as MeshInstance3D
+		if mesh_node.mesh == null: continue
+		var relative = node.global_transform.affine_inverse()*mesh_node.global_transform
+		var bounds = relative * mesh_node.get_aabb()
+		result = result.merge(bounds) if found else bounds
+		found = true
+	return result
+
+func physical_prop(asset:String,pos:Vector3):
+	var scene = asset_scene(asset)
+	if scene == null: return
+	var body = RigidBody3D.new()
+	body.name = "Prop_"+asset
+	body.mass = 5.0
+	body.linear_damp = 1.6
+	body.angular_damp = 2.2
+	body.continuous_cd = true
+	body.position = pos
+	world.add_child(body)
+	var visual = scene.instantiate() as Node3D
+	body.add_child(visual)
+	var bounds = model_bounds(visual)
+	if bounds.size.length()<.05:
+		body.queue_free()
+		return
+	var center = bounds.get_center()
+	visual.position = -center
+	var collision = CollisionShape3D.new()
+	var shape = BoxShape3D.new()
+	shape.size = bounds.size.max(Vector3(.08,.08,.08))
+	collision.shape = shape
+	body.add_child(collision)
+	body.position.y = shape.size.y/2.0+.04
+	var id = "prop_"+str(props.size())
+	var item = {"pos":body.position,"id":id,"title":"Bavulu it" if asset=="vintage_suitcase" else "Sandığı it","used":false,"visual":visual,"body":body}
+	targets.append(item)
+	props.append({"body":body,"target":item,"spawn":body.position})
+
+func batch_architecture():
+	# Batch only original world-root BoxMesh geometry. Keep collision and interactive bodies.
+	var groups: Dictionary = {}
+	var unit = BoxMesh.new()
+	unit.size = Vector3.ONE
+	for n in world.get_children():
+		if not n is Node3D or not n.has_meta("static_box") or n==exit_door: continue
+		if n.get_child_count()>2: continue
+		var mesh_node: MeshInstance3D
+		var has_light = false
+		for child in n.get_children():
+			if child is Light3D: has_light=true
+			if child is MeshInstance3D: mesh_node=child
+		if has_light or mesh_node==null or not mesh_node.mesh is BoxMesh: continue
+		var mat = mesh_node.material_override
+		var chunk = floori(n.position.z/8.0)
+		var key = str(mat.get_instance_id())+":"+str(chunk)
+		if not groups.has(key): groups[key] = {"material":mat,"xforms":[],"nodes":[]}
+		var xform = mesh_node.global_transform
+		xform.basis = xform.basis.scaled(mesh_node.mesh.size)
+		groups[key].xforms.append(xform)
+		groups[key].nodes.append(mesh_node)
+	static_count=0
+	batch_count=0
+	for item in groups.values():
+		if item.xforms.size()<2: continue
+		var mm = MultiMesh.new()
+		mm.transform_format=MultiMesh.TRANSFORM_3D
+		mm.mesh=unit
+		mm.instance_count=item.xforms.size()
+		for i in range(item.xforms.size()):
+			mm.set_instance_transform(i,item.xforms[i])
+			item.nodes[i].hide()
+		var inst=MultiMeshInstance3D.new()
+		inst.name="ArchitectureBatch"
+		inst.multimesh=mm
+		inst.material_override=item.material
+		world.add_child(inst)
+		static_count+=item.xforms.size()
+		batch_count+=1
+
+func dress_stage():
+	# Keep floor traversal/mission approach paths clear; side alcoves carry props.
+	match stage:
+		0:
+			model("GothicCabinet_01",Vector3(-4.0,0,-17),PI/2)
+			model("vintage_grandfather_clock_01",Vector3(4.0,0,-10),-PI/2)
+			physical_prop("vintage_suitcase",Vector3(3.7,0,-11))
+		1:
+			model("vintage_grandfather_clock_01",Vector3(-2.3,0,-4),PI/2)
+			model("vintage_grandfather_clock_01",Vector3(2.3,0,-21),-PI/2)
+		2:
+			model("GothicBed_01",Vector3(3.55,0,-10),PI/2)
+			model("GothicCabinet_01",Vector3(-3.8,0,-22),PI/2)
+			physical_prop("vintage_suitcase",Vector3(3.8,0,-4.8))
+		3:
+			model("painted_wooden_chair_02",Vector3(-2.9,0,-.7),PI/2)
+			physical_prop("wooden_crate_01",Vector3(2.9,0,-.6))
+		4:
+			model("GothicBed_01",Vector3(3.9,0,-13),PI/2)
+			model("vintage_grandfather_clock_01",Vector3(-4.9,0,-23),PI/2)
+		5:
+			model("Shelf_01",Vector3(-4.5,0,-5),PI/2)
+			physical_prop("wooden_crate_01",Vector3(3.6,0,-5))
+			physical_prop("vintage_suitcase",Vector3(-3.8,0,-21))
+		6:
+			model("Shelf_01",Vector3(4.8,0,-4),-PI/2)
+			model("Shelf_01",Vector3(4.8,0,-14),-PI/2)
+			model("GothicCabinet_01",Vector3(-4.5,0,-26),PI/2)
+		7:
+			physical_prop("wooden_crate_01",Vector3(3.2,0,-.5))
+			model("painted_wooden_chair_02",Vector3(-3.0,0,-25),PI/2)
+		8:
+			model("vintage_grandfather_clock_01",Vector3(2.9,0,-7),-PI/2)
+		9:
+			model("GothicBed_01",Vector3(4.2,0,-13),PI/2)
+			model("GothicCabinet_01",Vector3(-4.4,0,-26),PI/2)
+			model("vintage_grandfather_clock_01",Vector3(4.7,0,-29),-PI/2)
+
+func set_prop_frozen(value:bool):
+	for entry in props:
+		var body:RigidBody3D=entry.body
+		if body.freeze!=value:
+			body.freeze=value
+			if not value: body.sleeping=false
+
+func apply_quality():
+	get_viewport().scaling_3d_scale = [0.72,0.88,1.0][graphics_quality]
+	if is_instance_valid(quality_label):
+		quality_label.text = ["GRAFİK: PERFORMANS","GRAFİK: DENGELİ","GRAFİK: YÜKSEK"][graphics_quality]
+
+func cycle_quality():
+	graphics_quality=(graphics_quality+1)%3
+	apply_quality()
+	save_game()
+
 func door(pos:Vector3, name_text:String):
 	exit_door = box(pos,Vector3(1.6,2.75,0.18),"wood")
 	var panel = box(pos+Vector3(0,0,0.12),Vector3(1.24,2.38,0.06),"metal",false)
@@ -266,9 +439,24 @@ func target(pos:Vector3, id:String, title:String):
 	if id == "key" or id.begins_with("clue") or id == "register":
 		marker = box(pos,Vector3(0.26,0.035,0.18),"cream",false)
 		box(pos+Vector3(0,0.024,0),Vector3(0.18,0.012,0.025),"black",false).reparent(anchor)
+	elif id.begins_with("valve"):
+		var wheel = MeshInstance3D.new()
+		var torus = TorusMesh.new()
+		torus.inner_radius=.11
+		torus.outer_radius=.20
+		torus.rings=16
+		torus.ring_segments=10
+		wheel.mesh=torus
+		wheel.material_override=materials.red
+		anchor.add_child(wheel)
+		wheel.rotation.x=PI/2
+		marker=box(pos,Vector3(.08,.08,.16),"metal",false)
+		anchor.set_meta("actuator",wheel)
 	elif id.begins_with("fuse"):
 		marker = box(pos,Vector3(0.4,0.48,0.19),"metal",false)
-		box(pos+Vector3(0,0,0.12),Vector3(0.10,0.22,0.09),"gold",false).reparent(anchor)
+		var lever=box(pos+Vector3(0,0,0.12),Vector3(0.10,0.22,0.09),"gold",false)
+		lever.reparent(anchor)
+		anchor.set_meta("actuator",lever)
 	elif id == "exit":
 		marker = box(pos,Vector3(0.12,0.18,0.05),"gold",false)
 	else:
@@ -357,8 +545,9 @@ func room(width:float,length:float):
 	box(Vector3(0,1.6,3-length),Vector3(width,3.2,0.25),"wall")
 
 func floor_piece(z:float,length:float,width = 8.0):
-	box(Vector3(0,-0.15,z),Vector3(width,0.3,length),"floor")
-	box(Vector3(0,0.005,z),Vector3(minf(width-0.2,2.7),0.018,length-0.05),"rug",false)
+	box(Vector3(0,-0.15,z),Vector3(width,0.3,length),"tile" if stage in [5,7,8] else "floor")
+	if stage not in [5,7,8]:
+		box(Vector3(0,0.005,z),Vector3(minf(width-0.2,2.7),0.018,length-0.05),"rug",false)
 
 func build_stage():
 	clear_touch_state()
@@ -375,6 +564,13 @@ func build_stage():
 	threat_visible = false
 	shadow_cooldown = 0.0
 	light_elapsed = 0.0
+	shadow_elapsed=0.0
+	bob_clock=0.0
+	camera_bob=0.0
+	dread_cooldown=9.0
+	props.clear()
+	static_count=0
+	batch_count=0
 	if is_instance_valid(journal_panel): journal_panel.hide()
 	if is_instance_valid(world):
 		remove_child(world)
@@ -407,12 +603,15 @@ func build_stage():
 	e.background_color = Color("#121419")
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	e.ambient_light_color = Color("#c5b7af")
-	e.ambient_light_energy = 0.32
+	e.ambient_light_energy = .38 if stage in [0,2,6] else .27
 	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	e.fog_enabled = true
-	e.fog_light_color = Color("#50433b")
-	e.fog_density = 0.014 if stage in [1,2,4,5,8,9] else 0.006
+	e.fog_light_color = PALETTES[stage]*.35
+	e.fog_density = .018 if stage in [3,5,7,8,9] else .007
+	e.fog_sky_affect=0.0
 	env.environment = e
+	environment=e
+	lamp_tint=PALETTES[stage]
 	world.add_child(env)
 	stage_width = LAYOUTS[stage][0]
 	stage_length = LAYOUTS[stage][1]
@@ -528,8 +727,8 @@ func build_stage():
 			partition(-10,-2.0)
 			partition(-19,2.0)
 			for z in [-4,-13,-23]:
-				box(Vector3(-3.65,1.6,z),Vector3(.07,2.6,1.8),"metal",false)
-				box(Vector3(3.65,1.6,z),Vector3(.07,2.6,1.8),"metal",false)
+				box(Vector3(-3.65,1.6,z),Vector3(.07,2.6,1.8),"mirror",false)
+				box(Vector3(3.65,1.6,z),Vector3(.07,2.6,1.8),"mirror",false)
 			target(Vector3(-2.3,1.2,-6),"seal_a","Sol mühür")
 			target(Vector3(2.3,1.2,-23),"seal_b","Sağ mühür")
 			text3(Vector3(0,2.2,-15),"ARKANA BAKMA",40)
@@ -545,8 +744,17 @@ func build_stage():
 				target(Vector3(item[0],1.0,item[1]),item[2],item[3])
 			target(Vector3(0,1.25,-29),"wake","Uyanış düğmesi")
 			text3(Vector3(0,2.45,-29),"03:18",56)
+	dress_stage()
+	# Single baked-once reflection probe: approximate environment reflection, not a planar mirror.
+	if stage==8:
+		var probe=ReflectionProbe.new()
+		probe.size=Vector3(8,4,12)
+		probe.update_mode=ReflectionProbe.UPDATE_ONCE
+		world.add_child(probe)
+		probe.position=Vector3(0,1.6,-9)
 	if stage in [1,2,4,5,8,9]:
 		make_shadow(Vector3(stage_width/2.0-1.0,0,exit_z+2.0))
+	batch_architecture()
 	player = CharacterBody3D.new()
 	var shape = CollisionShape3D.new()
 	var cap = CapsuleShape3D.new()
@@ -593,12 +801,13 @@ func nearest() -> int:
 		var t = targets[i]
 		if t.used:
 			continue
+		if t.has("body"): t.pos=t.body.position
 		var d = camera.global_position.distance_to(t.pos)
 		if d < dist and -camera.global_transform.basis.z.dot((t.pos-camera.global_position).normalized()) > 0.45:
 			var query = PhysicsRayQueryParameters3D.create(camera.global_position,t.pos)
 			query.exclude = [player.get_rid()]
 			var hit = world.get_world_3d().direct_space_state.intersect_ray(query)
-			if hit.is_empty() or hit.position.distance_to(t.pos) < 0.22:
+			if hit.is_empty() or hit.position.distance_to(t.pos) < 0.22 or (t.has("body") and hit.collider==t.body):
 				best = i
 				dist = d
 	return best
@@ -623,6 +832,10 @@ func has_flag(id:String) -> bool:
 func use_target(t:Dictionary, hide_visual = true):
 	t.used = true
 	flags[t.id] = true
+	if is_instance_valid(t.visual) and t.visual.has_meta("actuator"):
+		var actuator:Node3D=t.visual.get_meta("actuator")
+		var tween=world.create_tween()
+		tween.tween_property(actuator,"rotation:z",actuator.rotation.z+PI/2,.32)
 	if hide_visual and is_instance_valid(t.visual):
 		t.visual.hide()
 	if is_instance_valid(audio):
@@ -633,6 +846,11 @@ func unlock_exit():
 	if is_instance_valid(exit_door):
 		# Move the whole door including collision into the ceiling.
 		exit_door.position.y += 2.85
+		for child in exit_door.get_children():
+			if child is CollisionShape3D: continue
+			child.position.y -= 2.85
+			var tween=world.create_tween()
+			tween.tween_property(child,"position:y",child.position.y+2.85,.55).set_trans(Tween.TRANS_SINE)
 	say("Asansör açıldı. Çıkışa ulaş.",5)
 
 func mission_objective() -> String:
@@ -673,6 +891,15 @@ func apply_target(i:int):
 	var t = targets[i]
 	if t.used: return
 	var id: String = t.id
+	if t.has("body"):
+		if frozen:
+			say("Nesne zamanla birlikte dondu.")
+			return
+		var dir = -player.global_transform.basis.z
+		t.body.apply_central_impulse(Vector3(dir.x,.05,dir.z)*7.5)
+		audio.play_clip("cue")
+		say("Nesneyi ittin.")
+		return
 	if id == "exit":
 		if not solved:
 			say("Kapı kilitli. "+mission_objective())
@@ -856,6 +1083,7 @@ func toggle_time():
 		say("Zaman gücü yenileniyor.")
 		return
 	frozen = not frozen
+	set_prop_frozen(frozen)
 	if is_instance_valid(audio):
 		audio.play_clip("freeze")
 	say("Zaman dondu." if frozen else "Zaman akıyor.")
@@ -867,6 +1095,7 @@ func _physics_process(delta):
 		energy = maxf(0,energy-delta)
 		if energy <= 0:
 			frozen = false
+			set_prop_frozen(false)
 	else:
 		energy = minf(5.0+skill_time,energy+delta*(0.45+skill_recovery*0.12))
 		clock += delta
@@ -902,6 +1131,9 @@ func _physics_process(delta):
 					if world.get_world_3d().direct_space_state.intersect_ray(query).is_empty():
 						var dir = (Vector3(to.x,0,to.z)-apparition.position).normalized()
 						apparition.position += dir*(1.15-skill_focus*0.10)*delta
+						apparition.rotation.y=atan2(dir.x,dir.z)
+						for limb in range(2,apparition.get_child_count()):
+							apparition.get_child(limb).rotation.x=sin(clock*6.0+PI*(limb%2))*.24
 						if apparition.position.distance_to(Vector3(to.x,0,to.z)) < 0.72:
 							reset_player("Gölge seni yakaladı. Anıların korundu.")
 							apparition.hide()
@@ -915,12 +1147,31 @@ func _physics_process(delta):
 			elif apparition.visible and player.position.distance_to(apparition.position)<4.0:
 				apparition.hide()
 				say("Bir anlığına yalnız olmadığını hissettin.",4.0)
+	for entry in props:
+		var body:RigidBody3D=entry.body
+		if body.position.y < -3:
+			body.position=entry.spawn
+			body.linear_velocity=Vector3.ZERO
+			body.angular_velocity=Vector3.ZERO
+	shadow_elapsed+=delta
+	if shadow_elapsed>=.55:
+		shadow_elapsed=0
+		var sorted=lamps.duplicate()
+		sorted.sort_custom(func(a,b): return a.position.distance_squared_to(player.position)<b.position.distance_squared_to(player.position))
+		for lamp_node in lamps:
+			lamp_node.shadow_enabled=lamp_node in sorted.slice(0,1 if graphics_quality==0 else 2)
+	if not frozen and not solved and stage in [1,4,5,8,9]:
+		dread_cooldown-=delta
+		if dread_cooldown<=0 and tension>.32:
+			dread_cooldown=17.0
+			audio.play_clip("tension")
+			say("Uzakta bir kapı kapandı.",3)
 	light_elapsed += delta
 	if light_elapsed >= 0.10:
 		light_elapsed = 0.0
 		for i in range(lamps.size()):
 			var flicker = pow(maxf(0.0,sin(clock*8.0+i*2.1)),12.0)
-			lamps[i].light_energy = maxf(0.35,1.4+0.3*sin(clock*1.9+i*2.1)-tension*flicker)
+			lamps[i].light_energy = maxf(.42,1.5+.22*sin(clock*1.9+i*2.1)-tension*flicker)
 	var axis = move_axis
 	axis += Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_S))-float(Input.is_physical_key_pressed(KEY_W)))
 	axis = axis.limit_length()
@@ -946,8 +1197,13 @@ func _physics_process(delta):
 	var prev = player.position
 	player.move_and_slide()
 	var travel = player.position-prev
+	var speed = Vector2(travel.x,travel.z).length()/maxf(delta,.001)
+	bob_clock+=speed*delta*3.2
+	var amplitude=.022 if player.is_on_floor() and speed>.5 else 0.0
+	camera_bob=lerpf(camera_bob,sin(bob_clock)*amplitude,minf(1.0,delta*10))
+	camera.position.y=.6+camera_bob
 	if is_instance_valid(audio):
-		audio.motion(Vector2(travel.x,travel.z).length(),player.is_on_floor(),absf(player.position.x)<1.35 and stage not in [3,7],tension,frozen,delta)
+		audio.motion(Vector2(travel.x,travel.z).length(),player.is_on_floor(),absf(player.position.x)<1.35 and stage not in [3,5,7,8],tension,frozen,delta)
 	if player.position.y < -4:
 		reset_player("Rüya çöktü. Yeniden dene.")
 	note_time -= delta
@@ -960,6 +1216,7 @@ func reset_player(message:String):
 	player.position = checkpoint
 	falls += 1
 	frozen = false
+	set_prop_frozen(false)
 	if is_instance_valid(audio): audio.reset_motion()
 	player.velocity = Vector3.ZERO
 	jump_buffer = 0.0
@@ -1164,6 +1421,11 @@ func make_menu(root:Control):
 	sound.custom_minimum_size=Vector2(540,56)
 	sound.pressed.connect(func(): toggle_audio(); sound.text="SES: AÇIK" if audio.enabled else "SES: KAPALI")
 	col.add_child(sound)
+	quality_label=Button.new()
+	quality_label.custom_minimum_size=Vector2(540,54)
+	quality_label.pressed.connect(cycle_quality)
+	col.add_child(quality_label)
+	apply_quality()
 	var label=Label.new()
 	label.text="Kamera hassasiyeti"
 	col.add_child(label)
