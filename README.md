@@ -1,9 +1,9 @@
-# DREAM HUNTER — Endless Hotel 0.3.0
+# DREAM HUNTER — Endless Hotel 0.4.0
 Native Godot 4 / offline Android ARM64 horizontal first-person dream adventure.
 Development build, not a finished game. WASD / mouse / E interact / F freeze /
 Space jump on PC; left drag moves, right drag looks and on-screen buttons act on Android.
 Five chapters: Reception, Clock Hall, Lost Guest, Broken Floor, Awakening.
-Checkpoints save chapter and XP locally. No runtime network calls.
+Checkpoints save chapter and XP locally. The first Broken Floor anchor also persists across restarts. No runtime network calls.
 
 ## Build / test
 Fetch CC0 art using `python3 tools/fetch_assets.py` (audio clips are already committed; optional regeneration uses `python3 tools/build_audio.py` with ffmpeg), then
@@ -12,6 +12,19 @@ Fetch CC0 art using `python3 tools/fetch_assets.py` (audio clips are already com
 Vulkan Mobile builds only. See assets/LICENSES.md for art provenance.
 Actual device FPS, touchscreen usability, sound quality and visual polish are
 not validated by headless tests.
+
+## 0.4.0 chapter design
+* Reception: register -> room card -> service bell.
+* Clock Hall: two moving sensors and independent frozen circuit repairs.
+* Lost Guest: letter clue, three symbols, wrong-order recovery without losing the clue.
+* Broken Floor: alternating elevations, persistent midpoint anchor and a moving bridge frozen by time power.
+* Awakening: three memories, line-of-sight shadow pursuit, and a final frozen clock.
+The journal records current-chapter clues and pauses simulation while open.
+Doors open physically; interaction requires facing a target within reach and an unobstructed ray.
+The five distinct floorplans remain development environments, not final hotel art.
+
+Automated checks: campaign state and saves, actual parkour traversal, audio lifecycle,
+imported visual assets and camera-facing interactions, obstruction and checkpoint restore.
 
 ## Android audio stability
 Godot upstream issue #126555 confirms an Android WAV mixer crash in 4.8, including MT6897.

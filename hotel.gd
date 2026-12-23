@@ -3,12 +3,14 @@ extends Node3D
 const SAVE = "user://dream_hunter.cfg"
 const TITLES = ["Resepsiyon", "Saatlerin Koridoru", "Kayıp Misafir", "Çatlak Kat", "Uyanış"]
 const STORIES = [
-	"03:17 • Kendi adını otelin kayıt defterinde gördün. Kartı bul ve asansöre ulaş.",
-	"Bütün saatler aynı dakikada kaldı. Zamanı durdur; güvenlik ışığı donunca sigortayı çalıştır.",
-	"Odalar bir anıya ait. Defterdeki üç simgeyi doğru sırada etkinleştir.",
-	"Kat çökmüş. Bavullar ve geçit taşları üzerinde atlayarak karşıya geç.",
-	"Resepsiyona geri döndün, ama bu kez otel seni tanıyor. Üç anıyı topla, saate dön."
+	"03:17. Otel kayıt defterinde kendi adın var. Resepsiyonun arkasındaki defteri incele.",
+	"Saatler durmuş değil; seni izliyorlar. İki devreyi zaman duruyorken onar.",
+	"Misafir 317 hiç çıkış yapmadı. Üç simgenin sırasını mektupta ara.",
+	"Otel parçalanıyor. Güvenli adacıkları kullanıp iki çapa noktasına ulaş.",
+	"Bu otel senin hafızandan inşa edilmiş. Anıları topla, son saati sustur."
 ]
+const LAYOUTS = [[10.0,26.0],[6.0,28.0],[10.0,30.0],[8.0,30.0],[12.0,28.0]]
+const SYMBOL_ORDER = ["moon","key_symbol","eye"]
 var stage = 0
 var xp = 0
 var skill_time = 0
@@ -49,6 +51,24 @@ var finished = false
 var hud_elapsed = 0.0
 var tension = 0.0
 var apparition: Node3D
+var exit_door: Node3D
+var checkpoint: Vector3
+var flags: Dictionary = {}
+var journal: Array[String] = []
+var journal_panel: PanelContainer
+var journal_label: Label
+var objective_label: Label
+var threat_label: Label
+var threat_active = false
+var threat_visible = false
+var shadow_cooldown = 0.0
+var falls = 0
+var parkour_saved = false
+var platform: AnimatableBody3D
+var platform_origin: Vector3
+var stage_width = 8.0
+var stage_length = 20.0
+var light_elapsed = 0.0
 
 func _ready():
 	load_game()
@@ -65,6 +85,7 @@ func load_game():
 		skill_time = clampi(int(c.get_value("game","skill_time",0)),0,3)
 		skill_recovery = clampi(int(c.get_value("game","skill_recovery",0)),0,3)
 		skill_points = maxi(0,int(c.get_value("game","skill_points",0)))
+		parkour_saved = stage==3 and bool(c.get_value("game","parkour_checkpoint",false))
 
 func save_game():
 	var c = ConfigFile.new()
@@ -73,6 +94,7 @@ func save_game():
 	c.set_value("game","skill_time",skill_time)
 	c.set_value("game","skill_recovery",skill_recovery)
 	c.set_value("game","skill_points",skill_points)
+	c.set_value("game","parkour_checkpoint",stage==3 and parkour_saved)
 	return c.save(SAVE)
 
 func make_materials():
@@ -202,22 +224,97 @@ func model(asset:String,pos:Vector3,rotation_y = 0.0):
 		box(pos+Vector3(x,0.78,0),Vector3(0.12,0.36,0.65),"wood",false)
 
 func door(pos:Vector3, name_text:String):
-	box(pos,Vector3(1.6,2.75,0.18),"wood")
-	box(pos+Vector3(0,0,0.12),Vector3(1.24,2.38,0.06),"metal",false)
-	box(pos+Vector3(0.53,-0.15,0.19),Vector3(0.09,0.12,0.1),"gold",false)
+	exit_door = box(pos,Vector3(1.6,2.75,0.18),"wood")
+	var panel = box(pos+Vector3(0,0,0.12),Vector3(1.24,2.38,0.06),"metal",false)
+	panel.reparent(exit_door)
+	var knob = box(pos+Vector3(0.53,-0.15,0.19),Vector3(0.09,0.12,0.1),"gold",false)
+	knob.reparent(exit_door)
 	text3(pos+Vector3(0,1.45,0.25),name_text)
 
 func target(pos:Vector3, id:String, title:String):
-	if id == "key":
-		box(pos,Vector3(0.18,0.025,0.11),"gold",false)
-		box(pos+Vector3(0,0.017,0),Vector3(0.12,0.01,0.018),"black",false)
-	elif id == "fuse":
-		box(pos,Vector3(0.4,0.48,0.19),"metal",false)
-		box(pos+Vector3(0,0,0.12),Vector3(0.10,0.22,0.09),"gold",false)
+	var anchor = Node3D.new()
+	anchor.name = "Target_"+id
+	world.add_child(anchor)
+	anchor.position = pos
+	var marker: Node3D
+	if id == "key" or id.begins_with("clue") or id == "register":
+		marker = box(pos,Vector3(0.26,0.035,0.18),"cream",false)
+		box(pos+Vector3(0,0.024,0),Vector3(0.18,0.012,0.025),"black",false).reparent(anchor)
+	elif id.begins_with("fuse"):
+		marker = box(pos,Vector3(0.4,0.48,0.19),"metal",false)
+		box(pos+Vector3(0,0,0.12),Vector3(0.10,0.22,0.09),"gold",false).reparent(anchor)
+	elif id == "exit":
+		marker = box(pos,Vector3(0.12,0.18,0.05),"gold",false)
 	else:
-		box(pos,Vector3(0.22,0.22,0.18),"gold",false)
-	text3(pos+Vector3(0,0.48,0),title,32)
-	targets.append({"pos":pos,"id":id,"title":title,"used":false})
+		marker = box(pos,Vector3(0.22,0.22,0.18),"gold",false)
+	marker.reparent(anchor)
+	if id in SYMBOL_ORDER or id.begins_with("fuse") or id in ["checkpoint","anchor","final_clock"]:
+		var label = Label3D.new()
+		label.text = title.to_upper()
+		label.font_size = 36
+		label.pixel_size = 0.0045
+		label.modulate = Color("#e8c68e")
+		label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		anchor.add_child(label)
+		label.position.y = 0.43
+	targets.append({"pos":pos,"id":id,"title":title,"used":false,"visual":anchor})
+
+func partition(z:float, gap_x:float, gap_width:float = 2.3):
+	# Real collision walls define side rooms without blocking the intended route.
+	var left = gap_x-gap_width/2.0+stage_width/2.0
+	var right = stage_width/2.0-gap_x-gap_width/2.0
+	if left > 0.1:
+		box(Vector3(-stage_width/2.0+left/2.0,1.6,z),Vector3(left,3.2,0.24),"wall")
+	if right > 0.1:
+		box(Vector3(stage_width/2.0-right/2.0,1.6,z),Vector3(right,3.2,0.24),"wall")
+	box(Vector3(gap_x,2.85,z),Vector3(gap_width,0.7,0.28),"wood")
+	for side in [-1,1]:
+		box(Vector3(gap_x+side*gap_width/2.0,1.4,z),Vector3(0.16,2.8,0.34),"wood",false)
+
+func sensor(z:float, phase:float):
+	var bar = box(Vector3(0,0.08,z),Vector3(1.35,0.12,0.5),"shade",false)
+	var glow = OmniLight3D.new()
+	glow.light_color = Color("#e34536")
+	glow.light_energy = 1.2
+	glow.omni_range = 2.2
+	bar.add_child(glow)
+	glow.position.y = 0.55
+	hazards.append({"node":bar,"phase":phase,"range":stage_width/2.0-0.85})
+
+func make_shadow(pos:Vector3):
+	apparition = Node3D.new()
+	world.add_child(apparition)
+	apparition.position = pos
+	# Original low-detail shadow, not a humanoid character asset.
+	for part in [[Vector3(0,1.2,0),0.26,0.84],[Vector3(0,1.77,0),0.18,0.36],[Vector3(-0.12,0.45,0),0.12,0.86],[Vector3(0.12,0.45,0),0.12,0.86],[Vector3(-0.31,1.10,0),0.09,0.67],[Vector3(0.31,1.10,0),0.09,0.67]]:
+		var mesh = CapsuleMesh.new()
+		mesh.radius = part[1]
+		mesh.height = part[2]
+		mesh.radial_segments = 12
+		mesh.rings = 4
+		var mi = MeshInstance3D.new()
+		mi.mesh = mesh
+		mi.material_override = materials.black
+		apparition.add_child(mi)
+		mi.position = part[0]
+	apparition.hide()
+
+func moving_bridge(pos:Vector3):
+	platform = AnimatableBody3D.new()
+	platform.position = pos
+	platform_origin = pos
+	var shape = CollisionShape3D.new()
+	var hull = BoxShape3D.new()
+	hull.size = Vector3(2.6,0.26,1.8)
+	shape.shape = hull
+	platform.add_child(shape)
+	var mi = MeshInstance3D.new()
+	var mesh = BoxMesh.new()
+	mesh.size = hull.size
+	mi.mesh = mesh
+	mi.material_override = materials.wood
+	platform.add_child(mi)
+	world.add_child(platform)
 
 func room(width:float,length:float):
 	box(Vector3(0,3.2,-length/2+3),Vector3(width,0.2,length),"cream")
@@ -243,6 +340,16 @@ func build_stage():
 	if is_instance_valid(audio): audio.reset_motion()
 	tension = 0.0
 	apparition = null
+	platform = null
+	exit_door = null
+	flags.clear()
+	journal.clear()
+	falls = 0
+	threat_active = false
+	threat_visible = false
+	shadow_cooldown = 0.0
+	light_elapsed = 0.0
+	if is_instance_valid(journal_panel): journal_panel.hide()
 	if is_instance_valid(world):
 		remove_child(world)
 		world.queue_free()
@@ -263,6 +370,8 @@ func build_stage():
 		status.text = "ENDLESS HOTEL • BİTTİ\n%d deneyim puanı" % xp
 		hud.text = "DEMO TAMAMLANDI"
 		hint.text = ""
+		objective_label.text = ""
+		threat_label.text = ""
 		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		return
 	var env = WorldEnvironment.new()
@@ -278,57 +387,84 @@ func build_stage():
 	e.fog_density = 0.014 if stage in [1,2,4] else 0.006
 	env.environment = e
 	world.add_child(env)
-	var length = 20.0 if stage != 3 else 25.0
-	room(8,length)
+	stage_width = LAYOUTS[stage][0]
+	stage_length = LAYOUTS[stage][1]
+	room(stage_width,stage_length)
 	if stage == 3:
-		floor_piece(0,6)
+		floor_piece(0,6,stage_width)
+		# A raised landing halfway through, plus a time-sensitive moving final slab.
 		for i in range(5):
-			box(Vector3(0.55 if i%2==0 else -0.55,-0.18,-4.0-i*2.6),Vector3(2.4,0.35,1.7),"wood")
-		floor_piece(-18.6,7)
+			var height = 0.15 if i%2==0 else 0.38
+			box(Vector3(0.55 if i%2==0 else -0.55,height-0.18,-4.0-i*2.6),Vector3(2.4,0.35,1.7),"wood")
+		box(Vector3(0,0.03,-16.8),Vector3(5.8,0.35,2.2),"floor")
+		moving_bridge(Vector3(0,0.14,-20.0))
+		floor_piece(-24.0,6,stage_width)
+		# Side wall damage and beams emphasize the collapsed floor without false walkable geometry.
+		for side in [-1,1]:
+			for z in [-5.0,-11.0,-18.0]:
+				box(Vector3(side*3.5,-0.12,z),Vector3(0.45,0.5,2.0),"wood",false)
 	else:
-		floor_piece(3-length/2,length)
-	var exit_z = 3-length+0.4
+		floor_piece(3-stage_length/2,stage_length,stage_width)
+	var exit_z = 3-stage_length+0.4
 	door(Vector3(0,1.37,exit_z),"ASANSÖR" if stage < 4 else "ÇIKIŞ")
-	target(Vector3(0,1.15,exit_z+0.5),"exit","Kapı")
+	target(Vector3(0,1.15,exit_z+0.65),"exit","Asansör" if stage<4 else "Çıkış")
 	match stage:
 		0:
 			box(Vector3(-2.45,0.55,-4.0),Vector3(1.4,1.1,3.4),"wood")
 			box(Vector3(-2.45,1.15,-4),Vector3(1.6,0.13,3.6),"gold")
-			model("Sofa_01",Vector3(2.5,0,-2.5),PI/2)
-			model("WoodenTable_02",Vector3(2.7,0,-4.5))
-			model("WoodenTable_03",Vector3(-2.8,0,-9),PI/2)
-			model("ArmChair_01",Vector3(2.6,0,-7))
-			target(Vector3(-2.4,1.33,-3.0),"key","Oda kartı")
-			text3(Vector3(-2.5,2,-5.5),"KAYIT DEFTERİ • 03:17")
+			model("Sofa_01",Vector3(3.4,0,-3),PI/2)
+			model("WoodenTable_02",Vector3(3.4,0,-5))
+			model("ArmChair_01",Vector3(3.5,0,-7))
+			model("WoodenTable_03",Vector3(-3.5,0,-10),PI/2)
+			target(Vector3(-2.4,1.33,-3.0),"register","Kayıt defteri")
+			target(Vector3(-3.5,0.96,-10),"key","317 oda kartı")
+			partition(-12,1.7)
+			model("ClassicConsole_01",Vector3(3.5,0,-16),PI/2)
+			target(Vector3(3.5,1.04,-16),"bell","Resepsiyon zili")
+			text3(Vector3(-2.5,2,-5.5),"KAYIT • 03:17")
+			text3(Vector3(1.7,2.45,-11.8),"SERVİS KORİDORU",34)
 		1:
-			var bar = box(Vector3(0,0.08,-8),Vector3(2,0.12,0.48),"gold",false)
-			hazards.append(bar)
-			target(Vector3(0,1.0,-8),"fuse","Sigorta")
-			model("ClassicConsole_01",Vector3(2.9,0,-4),PI/2)
-			for i in range(3):
-				text3(Vector3(-3.2,2.3,-3-i*3),"03:17")
+			sensor(-7,0.0)
+			sensor(-17,PI/2)
+			target(Vector3(-2.1,1.25,-8),"fuse","Devre A")
+			target(Vector3(2.1,1.25,-18),"fuse_b","Devre B")
+			model("ClassicConsole_01",Vector3(2.1,0,-4),PI/2)
+			target(Vector3(2.1,1.05,-4),"clue_clock","Bakım notu")
+			partition(-13,0.0,2.2)
+			for i in range(5):
+				text3(Vector3(-2.65,2.25,-3-i*4),"03:17" if i<3 else "03:18",40)
 		2:
-			text3(Vector3(0,2,1.5),"DEFTER: AY → ANAHTAR → GÖZ",37)
-			target(Vector3(-2,1,-4),"moon","AY")
-			target(Vector3(2,1,-8),"eye","GÖZ")
-			target(Vector3(-2,1,-12),"key_symbol","ANAHTAR")
-			model("ArmChair_01",Vector3(2.5,0,-3))
-			model("WoodenTable_02",Vector3(-2,0,-4))
-			model("WoodenTable_02",Vector3(2,0,-8))
-			model("WoodenTable_02",Vector3(-2,0,-12))
+			partition(-7,-2.7)
+			partition(-16,2.7)
+			model("ArmChair_01",Vector3(3.5,0,-3))
+			model("ClassicConsole_01",Vector3(-2.8,0,-3))
+			target(Vector3(-2.8,1.06,-3),"clue_symbols","317 numaralı mektup")
+			model("WoodenTable_02",Vector3(-2.7,0,-10))
+			model("WoodenTable_02",Vector3(2.7,0,-13))
+			model("WoodenTable_02",Vector3(2.7,0,-21))
+			target(Vector3(-2.7,1.0,-10),"moon","Ay")
+			target(Vector3(2.7,1.0,-13),"eye","Göz")
+			target(Vector3(2.7,1.0,-21),"key_symbol","Anahtar")
+			text3(Vector3(-2.7,2.45,-6.8),"ODA 317",36)
+			text3(Vector3(2.7,2.45,-15.8),"ARŞİV",36)
 		3:
-			target(Vector3(0,1,exit_z+2.5),"anchor","Rüya çapası")
+			target(Vector3(0,1.18,-16.8),"checkpoint","İlk çapa")
+			target(Vector3(0,1.0,-24),"anchor","Son çapa")
+			text3(Vector3(0,2.0,0),"ÖNCE ÇAPA • SONRA ZAMAN",36)
 		4:
-			target(Vector3(-2.3,1,-3),"memory1","Ev")
-			target(Vector3(2.3,1,-7),"memory2","Ses")
-			target(Vector3(-2.3,1,-12),"memory3","İsim")
-			model("Sofa_01",Vector3(2.5,0,-4),PI/2)
-			model("ClassicConsole_01",Vector3(-2.3,0,-3))
-			model("WoodenTable_02",Vector3(2.3,0,-7))
-			model("WoodenTable_03",Vector3(-2.3,0,-12))
-	# A distant silhouette vanishes as the player approaches; no collision.
+			partition(-9,-3.0,2.7)
+			partition(-17,3.0,2.7)
+			model("ClassicConsole_01",Vector3(-3.4,0,-4))
+			model("Sofa_01",Vector3(3.6,0,-4),PI/2)
+			model("WoodenTable_02",Vector3(-3.3,0,-12))
+			model("WoodenTable_03",Vector3(3.2,0,-21))
+			target(Vector3(-3.4,1.12,-4),"memory1","Ev anısı")
+			target(Vector3(-3.3,1.0,-12),"memory2","Ses anısı")
+			target(Vector3(3.2,1.0,-21),"memory3","İsim anısı")
+			target(Vector3(0,1.25,-23.2),"final_clock","Son saat")
+			text3(Vector3(0,2.55,-23.4),"03:17",56)
 	if stage in [1,2,4]:
-		apparition = box(Vector3(2.8,0.9,exit_z+2.0),Vector3(0.42,1.8,0.28),"black",false)
+		make_shadow(Vector3(stage_width/2.0-1.0,0,exit_z+2.0))
 	player = CharacterBody3D.new()
 	var shape = CollisionShape3D.new()
 	var cap = CapsuleShape3D.new()
@@ -339,6 +475,15 @@ func build_stage():
 	world.add_child(player)
 	spawn_point = Vector3(0,0.94,1.6)
 	player.position = spawn_point
+	checkpoint = spawn_point
+	if stage==3 and parkour_saved:
+		add_journal(STORIES[stage])
+		checkpoint = Vector3(0,1.12,-16.8)
+		player.position = checkpoint
+		flags["checkpoint"] = true
+		for t in targets:
+			if t.id=="checkpoint": t.used = true
+		add_journal("İlk çapa korunuyor. Hareketli köprü zamanla donar.")
 	camera = Camera3D.new()
 	camera.position = Vector3(0,0.6,0)
 	camera.fov = 80
@@ -348,6 +493,7 @@ func build_stage():
 	yaw = 0
 	pitch = 0
 	say(STORIES[stage],8)
+	add_journal(STORIES[stage])
 	refresh()
 	if not OS.has_feature("mobile"):
 		Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
@@ -366,55 +512,179 @@ func nearest() -> int:
 		if t.used:
 			continue
 		var d = camera.global_position.distance_to(t.pos)
-		if d < dist and -camera.global_transform.basis.z.dot((t.pos-camera.global_position).normalized()) > 0.22:
-			best = i
-			dist = d
+		if d < dist and -camera.global_transform.basis.z.dot((t.pos-camera.global_position).normalized()) > 0.45:
+			var query = PhysicsRayQueryParameters3D.create(camera.global_position,t.pos)
+			query.exclude = [player.get_rid()]
+			var hit = world.get_world_3d().direct_space_state.intersect_ray(query)
+			if hit.is_empty() or hit.position.distance_to(t.pos) < 0.22:
+				best = i
+				dist = d
 	return best
 
 func interact():
+	if journal_panel.visible: return
 	var i = nearest()
 	if i < 0:
 		say("Nesneye yaklaş ve bak.")
 		return
 	apply_target(i)
 
+func add_journal(entry:String):
+	if not entry in journal:
+		journal.append(entry)
+	if is_instance_valid(journal_label):
+		journal_label.text = "\n\n".join(journal)
+
+func has_flag(id:String) -> bool:
+	return flags.has(id)
+
+func use_target(t:Dictionary, hide_visual = true):
+	t.used = true
+	flags[t.id] = true
+	if hide_visual and is_instance_valid(t.visual):
+		t.visual.hide()
+	if is_instance_valid(audio):
+		audio.play_clip("cue")
+
+func unlock_exit():
+	solved = true
+	if is_instance_valid(exit_door):
+		# Move the whole door including collision into the ceiling.
+		exit_door.position.y += 2.85
+	say("Asansör açıldı. Çıkışa ulaş.",5)
+
+func mission_objective() -> String:
+	if solved: return "Çıkışa ulaş"
+	match stage:
+		0:
+			if not has_flag("register"): return "Kayıt defterini oku"
+			if not has_flag("key"): return "317 oda kartını bul"
+			return "Servis koridorundaki zili çalıştır"
+		1: return "Devreleri dondur ve onar • %d/2" % progress
+		2:
+			if not has_flag("clue_symbols"): return "Mektubu bul ve oku"
+			return "Simge dizisi • %d/3 (İpucu: günlük)" % progress
+		3:
+			if not has_flag("checkpoint"): return "İlk çapaya ulaş"
+			return "Hareketli köprüyü geç ve son çapayı etkinleştir"
+		4:
+			if progress < 3: return "Anıları topla • %d/3" % progress
+			return "Son saatte zamanı durdur"
+	return ""
+
 func apply_target(i:int):
+	if finished or i<0 or i>=targets.size(): return
 	var t = targets[i]
-	if t.used:
-		return
+	if t.used: return
 	var id: String = t.id
 	if id == "exit":
 		if not solved:
-			say("Kapı kilitli. Önce bölümün gizemini çöz.")
+			say("Kapı kilitli. "+mission_objective())
 			return
 		stage += 1
+		parkour_saved = false
 		xp += 100
 		skill_points += 1
 		save_game()
 		build_stage()
 		return
-	if id == "fuse" and not frozen:
-		say("Önce zamanı durdur.")
-		return
-	if stage == 2:
-		var order = ["moon","key_symbol","eye"]
-		if id != order[progress]:
-			for item in targets:
-				item.used = false
-			progress = 0
-			say("Yanlış sıra. Simge dizisi sıfırlandı.")
-			return
-	t.used = true
-	progress += 1
-	if is_instance_valid(audio):
-		audio.play_clip("cue")
-	var needed = 3 if stage in [2,4] else 1
-	solved = progress >= needed
-	say("Kapı açıldı. Asansöre ilerle." if solved else "%d/%d anı" % [progress, needed])
+	match stage:
+		0:
+			if id == "register":
+				use_target(t,false)
+				add_journal("Defter: 317 • Giriş 03:17 • Çıkış: YOK. Kart, servis dolabında.")
+				say("Bu el yazısı senin. Kart servis dolabında.",6)
+			elif id == "key":
+				if not has_flag("register"):
+					say("Önce kayıt defterinden oda numarasını doğrula.")
+					return
+				use_target(t)
+				add_journal("317 kartı: Arka koridordaki zille asansörü çağır.")
+				say("Oda kartı bulundu.")
+			elif id == "bell":
+				if not has_flag("key"):
+					say("Zil kart olmadan çalışmıyor.")
+					return
+				use_target(t,false)
+				unlock_exit()
+		1:
+			if id == "clue_clock":
+				use_target(t,false)
+				add_journal("Bakım: İki devreyi ayrı ayrı zaman durmuşken onar. Enerjinin dolmasını bekleyebilirsin.")
+				say("Bakım notu günlüğe kaydedildi.",5)
+			else:
+				if not frozen:
+					say("Önce zamanı durdur.")
+					return
+				use_target(t,false)
+				progress += 1
+				say("Devre onarıldı: %d/2" % progress)
+				if progress == 2: unlock_exit()
+		2:
+			if id == "clue_symbols":
+				use_target(t,false)
+				add_journal("317 mektubu: Önce ay doğdu. Sonra anahtar kapıyı açtı. En son göz beni gördü.")
+				say("Mektubu okudun. Günlük her zaman yanında.",6)
+			else:
+				if not has_flag("clue_symbols"):
+					say("Önce 317 numaralı mektubu oku.")
+					return
+				if progress >= 3 or id != SYMBOL_ORDER[progress]:
+					for item in targets:
+						if item.id in SYMBOL_ORDER:
+							item.used = false
+							item.visual.show()
+							flags.erase(item.id)
+					progress = 0
+					tension = minf(1.0,tension+0.30)
+					say("Yanlış sıra. Simgeler sıfırlandı; mektup korundu.",5)
+					return
+				use_target(t)
+				progress += 1
+				say("Simge %d/3" % progress)
+				if progress == 3: unlock_exit()
+		3:
+			if id == "checkpoint":
+				use_target(t,false)
+				checkpoint = Vector3(0,1.12,-16.8)
+				parkour_saved = true
+				save_game()
+				energy = 5.0+skill_time
+				add_journal("İlk çapa sabitlendi. Düşersen bu adaya dönersin. Hareketli köprü zamanla donar.")
+				say("Güvenli çapa kaydedildi.",5)
+			elif id == "anchor":
+				if not has_flag("checkpoint"):
+					say("Önce ilk çapayı sabitle.")
+					return
+				use_target(t)
+				unlock_exit()
+		4:
+			if id.begins_with("memory"):
+				use_target(t)
+				progress += 1
+				var entries = {"memory1":"Ev: 03:17'de kapıyı hiç açmadın.","memory2":"Ses: Otelin zili aslında kendi alarmındı.","memory3":"İsim: Misafir 317, uyuyan sensin."}
+				add_journal(entries[id])
+				say(entries[id],6)
+				tension = minf(1.0,tension+0.16)
+				if progress == 2:
+					threat_active = true
+					shadow_cooldown = 0.0
+			elif id == "final_clock":
+				if progress < 3:
+					say("Üç anıyı tamamla.")
+					return
+				if not frozen:
+					say("Son saati yalnız zaman durmuşken susturabilirsin.")
+					return
+				use_target(t,false)
+				threat_active = false
+				if is_instance_valid(apparition): apparition.hide()
+				add_journal("Saat sustu. Otelin koridorları ilk kez sessiz. Uyanış kapısına dön.")
+				unlock_exit()
 	refresh()
 
 func toggle_time():
-	if finished:
+	if finished or journal_panel.visible:
 		return
 	if energy < 0.5 and not frozen:
 		say("Zaman gücü yenileniyor.")
@@ -425,7 +695,7 @@ func toggle_time():
 	say("Zaman dondu." if frozen else "Zaman akıyor.")
 
 func _physics_process(delta):
-	if finished or not is_instance_valid(player):
+	if finished or not is_instance_valid(player) or (is_instance_valid(journal_panel) and journal_panel.visible):
 		return
 	if frozen:
 		energy = maxf(0,energy-delta)
@@ -434,18 +704,57 @@ func _physics_process(delta):
 	else:
 		energy = minf(5.0+skill_time,energy+delta*(0.45+skill_recovery*0.12))
 		clock += delta
-	for h in hazards:
-		h.position.x = sin(clock*1.7)*2.3
-		if not frozen and player.position.distance_to(h.position+Vector3(0,0.8,0)) < 0.9:
-			reset_player("Güvenlik ışığına yakalandın.")
+	if is_instance_valid(platform):
+		platform.position.x = platform_origin.x + sin(clock*1.15)*1.15
+	for entry in hazards:
+		var h:Node3D = entry.node
+		h.position.x = sin(clock*1.7+entry.phase)*entry.range
+		if not frozen and absf(player.position.z-h.position.z)<0.48 and absf(player.position.x-h.position.x)<0.80:
+			reset_player("Güvenlik ışığına yakalandın. Onarılan devreler korundu.")
+			break
 	if not frozen:
 		tension = move_toward(tension, 1.0 if stage in [1,2,4] and not solved else 0.0, delta*0.035)
-	if is_instance_valid(apparition) and apparition.visible and player.position.distance_to(apparition.position) < 4.0:
-		apparition.hide()
-		say("Bir anlığına yalnız olmadığını hissettin.",4.0)
-	for i in range(lamps.size()):
-		var flicker = pow(maxf(0.0,sin(clock*8.0+i*2.1)),12.0)
-		lamps[i].light_energy = maxf(0.2,1.4 + 0.3*sin(clock*1.9+i*2.1)-tension*flicker)
+		shadow_cooldown = maxf(0.0,shadow_cooldown-delta)
+		if is_instance_valid(apparition) and not solved:
+			if threat_active:
+				if not apparition.visible and shadow_cooldown<=0:
+					# Place behind the player; allow a grace interval and no wall traversal.
+					var behind = player.position + player.transform.basis.z*4.5
+					behind.x = clampf(behind.x,-stage_width/2+0.5,stage_width/2-0.5)
+					behind.z = clampf(behind.z,3-stage_length+1,2.0)
+					behind.y = 0
+					apparition.position = behind
+					apparition.show()
+					shadow_cooldown = 1.0
+					audio.play_clip("tension")
+				elif apparition.visible and shadow_cooldown<=0:
+					# The shadow only advances while in the same room (raycast clear).
+					var from = apparition.position+Vector3.UP
+					var to = player.position
+					var query = PhysicsRayQueryParameters3D.create(from,to)
+					query.exclude = [player.get_rid()]
+					if world.get_world_3d().direct_space_state.intersect_ray(query).is_empty():
+						var dir = (Vector3(to.x,0,to.z)-apparition.position).normalized()
+						apparition.position += dir*1.15*delta
+						if apparition.position.distance_to(Vector3(to.x,0,to.z)) < 0.72:
+							reset_player("Gölge seni yakaladı. Anıların korundu.")
+							apparition.hide()
+							shadow_cooldown = 7.0
+					else:
+						apparition.hide()
+						shadow_cooldown = 4.0
+			elif not threat_visible and tension>0.24:
+				apparition.show()
+				threat_visible = true
+			elif apparition.visible and player.position.distance_to(apparition.position)<4.0:
+				apparition.hide()
+				say("Bir anlığına yalnız olmadığını hissettin.",4.0)
+	light_elapsed += delta
+	if light_elapsed >= 0.10:
+		light_elapsed = 0.0
+		for i in range(lamps.size()):
+			var flicker = pow(maxf(0.0,sin(clock*8.0+i*2.1)),12.0)
+			lamps[i].light_energy = maxf(0.35,1.4+0.3*sin(clock*1.9+i*2.1)-tension*flicker)
 	var axis = move_axis
 	axis += Vector2(float(Input.is_physical_key_pressed(KEY_D))-float(Input.is_physical_key_pressed(KEY_A)),float(Input.is_physical_key_pressed(KEY_S))-float(Input.is_physical_key_pressed(KEY_W)))
 	axis = axis.limit_length()
@@ -482,7 +791,9 @@ func _physics_process(delta):
 		refresh()
 
 func reset_player(message:String):
-	player.position = spawn_point
+	player.position = checkpoint
+	falls += 1
+	frozen = false
 	if is_instance_valid(audio): audio.reset_motion()
 	player.velocity = Vector3.ZERO
 	jump_buffer = 0.0
@@ -491,7 +802,9 @@ func reset_player(message:String):
 
 func refresh():
 	hud.text = "%02d/05  %s  •  XP %d  •  Zaman %.1f s" % [stage+1,TITLES[stage],xp,energy]
-	status.text = note if note_time > 0 else ("Kapı açıldı" if solved else STORIES[stage])
+	status.text = note if note_time > 0 else STORIES[stage]
+	objective_label.text = mission_objective()
+	threat_label.text = "ZAMAN DONDU" if frozen else ("GÖLGE AKTİF" if threat_active else "")
 	var i = nearest()
 	hint.text = "ETKİLEŞ: "+targets[i].title if i >= 0 else "·"
 
@@ -531,23 +844,34 @@ func make_ui():
 	root.add_child(hud)
 	status = Label.new()
 	status.position = Vector2(24,52)
-	status.size = Vector2(1200,90)
+	status.size = Vector2(1000,75)
 	status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	status.add_theme_font_size_override("font_size",22)
 	root.add_child(status)
+	objective_label = Label.new()
+	objective_label.position = Vector2(24,125)
+	objective_label.add_theme_font_size_override("font_size",22)
+	objective_label.modulate = Color("#e8c68e")
+	root.add_child(objective_label)
+	threat_label = Label.new()
+	threat_label.position = Vector2(24,161)
+	threat_label.add_theme_font_size_override("font_size",18)
+	threat_label.modulate = Color("#e3a097")
+	root.add_child(threat_label)
 	hint = Label.new()
-	hint.position = Vector2(440,320)
+	hint.position = Vector2(440,330)
 	hint.size = Vector2(400,50)
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	hint.add_theme_font_size_override("font_size",24)
 	root.add_child(hint)
+	make_button(root,"GÜNLÜK",Vector2(1060,270),toggle_journal)
 	make_button(root,"ETKİLEŞ",Vector2(1060,480),interact)
 	make_button(root,"ZAMAN",Vector2(1060,570),toggle_time)
 	make_button(root,"ZIPLA",Vector2(880,570),func(): jump_request = true)
 	make_button(root,"YETENEK",Vector2(1060,100),func(): skill_menu.visible = not skill_menu.visible)
 	audio_button = make_button(root,"SES: AÇIK" if audio.enabled else "SES: KAPALI",Vector2(1060,185),toggle_audio)
 	skill_menu = PanelContainer.new()
-	skill_menu.position = Vector2(740,270)
+	skill_menu.position = Vector2(720,355)
 	root.add_child(skill_menu)
 	var skills = VBoxContainer.new()
 	skill_menu.add_child(skills)
@@ -558,6 +882,27 @@ func make_ui():
 		skills.add_child(skill_button)
 		skill_button.pressed.connect(upgrade_skill.bind(item[1]))
 	skill_menu.hide()
+	journal_panel = PanelContainer.new()
+	journal_panel.position = Vector2(350,185)
+	journal_panel.size = Vector2(650,300)
+	root.add_child(journal_panel)
+	var journal_box = VBoxContainer.new()
+	journal_panel.add_child(journal_box)
+	var scroll = ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(620,235)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	journal_box.add_child(scroll)
+	journal_label = Label.new()
+	journal_label.custom_minimum_size = Vector2(590,0)
+	journal_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	journal_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	journal_label.add_theme_font_size_override("font_size",21)
+	scroll.add_child(journal_label)
+	var close = Button.new()
+	close.text = "KAPAT"
+	close.pressed.connect(toggle_journal)
+	journal_box.add_child(close)
+	journal_panel.hide()
 	var joystick = Label.new()
 	joystick.text = "◀   ↑   ▶\n      ↓"
 	joystick.position = Vector2(50,520)
@@ -571,8 +916,14 @@ func make_ui():
 	b.text = "YENİ OYUN"
 	b.custom_minimum_size = Vector2(320,90)
 	menu.add_child(b)
-	b.pressed.connect(func(): stage=0; xp=0; skill_time=0; skill_recovery=0; skill_points=0; save_game(); build_stage())
+	b.pressed.connect(func(): stage=0; xp=0; skill_time=0; skill_recovery=0; skill_points=0; parkour_saved=false; save_game(); build_stage())
 	menu.hide()
+
+func toggle_journal():
+	journal_panel.visible = not journal_panel.visible
+	clear_touch_state()
+	if journal_panel.visible:
+		skill_menu.hide()
 
 func make_button(root:Control,label:String,pos:Vector2,action:Callable) -> Button:
 	var b = Button.new()
@@ -607,7 +958,7 @@ func _input(event):
 			look_id = -1
 
 func _unhandled_input(event):
-	if finished:
+	if finished or journal_panel.visible:
 		return
 	if event is InputEventScreenTouch:
 		if event.pressed:
