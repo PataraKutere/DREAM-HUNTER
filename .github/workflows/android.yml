@@ -47,8 +47,6 @@ jobs:
       - name: Import CC0 art
         run: |
           python3 tools/fetch_assets.py
-          command -v ffmpeg
-          python3 tools/build_audio.py
       - name: Sign test builds with one development certificate
         run: |
           keytool -genkeypair -keystore "$RUNNER_TEMP/dream.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=DREAM HUNTER CI test"

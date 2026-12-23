@@ -6,7 +6,7 @@ Five chapters: Reception, Clock Hall, Lost Guest, Broken Floor, Awakening.
 Checkpoints save chapter and XP locally. No runtime network calls.
 
 ## Build / test
-Fetch CC0 art using `python3 tools/fetch_assets.py` and create original audio with `python3 tools/build_audio.py` (ffmpeg required), then
+Fetch CC0 art using `python3 tools/fetch_assets.py` (audio clips are already committed; optional regeneration uses `python3 tools/build_audio.py` with ffmpeg), then
 `godot --headless --editor --import --quit` and
 `godot --headless --script tests/campaign.gd`. CI exports ARM64 development-certificate-signed
 Vulkan Mobile builds only. See assets/LICENSES.md for art provenance.
@@ -14,6 +14,8 @@ Actual device FPS, touchscreen usability, sound quality and visual polish are
 not validated by headless tests.
 
 ## Android audio stability
+Godot upstream issue #126555 confirms an Android WAV mixer crash in 4.8, including MT6897.
+https://github.com/godotengine/godot/issues/126555
 The supplied Android 16 backtrace shows a native audio callback but lacks symbol
 names inside Godot; it does not prove the root cause. This release removes
 runtime-generated WAV streams and uses imported Ogg assets on persistent players.
