@@ -19,6 +19,9 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@v3
+        with:
+          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
+          log-accepted-android-sdk-licenses: false
       - name: Install Godot and Android templates
         run: |
           set -eux
@@ -30,7 +33,6 @@ jobs:
           unzip -q templates.zip "templates/android_*" "templates/version.txt"
           mkdir -p "$HOME/.local/share/godot/export_templates/${V}.stable" "$HOME/.config/godot" "$HOME/.android"
           cp -r templates/* "$HOME/.local/share/godot/export_templates/${V}.stable/"
-          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
           test -f "$HOME/.android/debug.keystore" || keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
           cat > "$HOME/.config/godot/editor_settings-4.4.tres" <<SETTINGS
           [gd_resource type="EditorSettings" format=3]
@@ -48,6 +50,7 @@ jobs:
           fi
           godot --headless --editor --import --path . --quit
           XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/campaign.gd
+          XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/parkour.gd
       - name: Export APK
         run: |
           mkdir -p build

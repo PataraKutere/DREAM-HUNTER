@@ -68,6 +68,9 @@ func run():
 	check(config.load(game.SAVE) == OK and config.get_value("game","stage") == 5,"persistent completion")
 	DirAccess.remove_absolute(game.SAVE)
 	await process_frame
+	game.cue.stop()
+	game.ambience.stop()
+	await create_timer(0.2).timeout
 	game.queue_free()
 	await process_frame
 	quit()
