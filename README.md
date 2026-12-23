@@ -8,7 +8,7 @@ Checkpoints save chapter and XP locally. No runtime network calls.
 ## Build / test
 Fetch CC0 art using `python3 tools/fetch_assets.py`, then
 `godot --headless --editor --import --quit` and
-`godot --headless --script tests/campaign.gd`. CI exports ARM64 debug-signed
+`godot --headless --script tests/campaign.gd`. CI exports ARM64 development-certificate-signed
 GLES3 and Vulkan Mobile builds. See assets/LICENSES.md for art provenance.
 Actual device FPS, touchscreen usability, sound quality and visual polish are
 not validated by headless tests.

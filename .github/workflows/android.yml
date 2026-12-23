@@ -7,73 +7,74 @@ permissions:
   contents: write
 jobs:
   build:
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        renderer: [gles3, vulkan]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    env:
+      GODOT_VERSION: "4.8"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
-          java-version: '17'
-      - uses: android-actions/setup-android@v3
-        with:
-          packages: "platform-tools platforms;android-35 build-tools;35.0.0"
-          log-accepted-android-sdk-licenses: false
-      - name: Install Godot and Android templates
+          java-version: '21'
+      - name: Install Android SDK
+        shell: bash
         run: |
-          set -eux
-          V=4.4.1
-          curl -fL --retry 3 "https://github.com/godotengine/godot-builds/releases/download/${V}-stable/Godot_v${V}-stable_linux.x86_64.zip" -o godot.zip
-          unzip -q godot.zip
-          sudo install "Godot_v${V}-stable_linux.x86_64" /usr/local/bin/godot
-          curl -fL --retry 3 "https://github.com/godotengine/godot-builds/releases/download/${V}-stable/Godot_v${V}-stable_export_templates.tpz" -o templates.zip
-          unzip -q templates.zip "templates/android_*" "templates/version.txt"
-          mkdir -p "$HOME/.local/share/godot/export_templates/${V}.stable" "$HOME/.config/godot" "$HOME/.android"
-          cp -r templates/* "$HOME/.local/share/godot/export_templates/${V}.stable/"
-          test -f "$HOME/.android/debug.keystore" || keytool -genkeypair -keystore "$HOME/.android/debug.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
-          cat > "$HOME/.config/godot/editor_settings-4.4.tres" <<SETTINGS
+          sdk_root="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          sdkmanager="$sdk_root/cmdline-tools/latest/bin/sdkmanager"
+          test -x "$sdkmanager"
+          if [[ ! -f "$sdk_root/platforms/android-36/android.jar" || ! -x "$sdk_root/build-tools/36.1.0/apksigner" ]]; then
+            "$sdkmanager" --sdk_root="$sdk_root" "platform-tools" "platforms;android-36" "build-tools;36.1.0"
+          fi
+          echo "ANDROID_HOME=$sdk_root" >> "$GITHUB_ENV"
+      - name: Install Godot and templates
+        run: |
+          curl -fL --retry 3 "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_linux.x86_64.zip" -o /tmp/godot.zip
+          unzip -q /tmp/godot.zip -d /tmp/godot
+          sudo install /tmp/godot/Godot_v${GODOT_VERSION}-stable_linux.x86_64 /usr/local/bin/godot
+          curl -fL --retry 3 "https://github.com/godotengine/godot-builds/releases/download/${GODOT_VERSION}-stable/Godot_v${GODOT_VERSION}-stable_export_templates.tpz" -o /tmp/templates.tpz
+          mkdir -p "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable" "$HOME/.config/godot"
+          unzip -jo /tmp/templates.tpz 'templates/android*' -d "$HOME/.local/share/godot/export_templates/${GODOT_VERSION}.stable"
+          cat > "$HOME/.config/godot/editor_settings-${GODOT_VERSION}.tres" <<SETTINGS
           [gd_resource type="EditorSettings" format=3]
           [resource]
           export/android/android_sdk_path = "$ANDROID_HOME"
           export/android/java_sdk_path = "$JAVA_HOME"
-          export/android/debug_keystore = "$HOME/.android/debug.keystore"
           SETTINGS
-      - name: Import CC0 assets
+      - name: Import CC0 art
         run: python3 tools/fetch_assets.py
-      - name: Import project and test campaign
+      - name: Sign test builds with one development certificate
         run: |
-          if [ "${{ matrix.renderer }}" = vulkan ]; then
-            sed -i 's/"gl_compatibility"/"mobile"/g; s/"GL Compatibility"/"Mobile"/g' project.godot
-          fi
-          godot --headless --editor --import --path . --quit
-          XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/campaign.gd
-          XDG_DATA_HOME="$(mktemp -d)" godot --headless --path . --script tests/parkour.gd
-      - name: Export APK
+          keytool -genkeypair -keystore "$RUNNER_TEMP/dream.keystore" -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=DREAM HUNTER CI test"
+          echo "GODOT_ANDROID_KEYSTORE_RELEASE_PATH=$RUNNER_TEMP/dream.keystore" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_RELEASE_USER=androiddebugkey" >> "$GITHUB_ENV"
+          echo "GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=android" >> "$GITHUB_ENV"
+          sed -i 's/com.patarakutere.dreamhunter"/com.patarakutere.dreamhunter.test"/' export_presets.cfg
+      - name: Test and export GLES3 and Vulkan
+        shell: bash
         run: |
+          set -euo pipefail
           mkdir -p build
-          godot --headless --path . --export-debug Android "build/DREAM-HUNTER-0.1.0-${{ matrix.renderer }}.apk"
-          apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          "$apksigner" verify --verbose build/*.apk
-          unzip -l build/*.apk | grep 'lib/arm64-v8a/libgodot_android.so'
+          for renderer in gles3 vulkan; do
+            if [ "$renderer" = vulkan ]; then
+              sed -i 's/"gl_compatibility"/"mobile"/g; s/"GL Compatibility"/"Mobile"/g' project.godot
+            fi
+            godot --headless --editor --import
+            XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/campaign.gd 2>&1 | tee /tmp/campaign.log
+            XDG_DATA_HOME="$(mktemp -d)" godot --headless --script tests/parkour.gd 2>&1 | tee /tmp/parkour.log
+            if grep -E '^ERROR:|SCRIPT ERROR:|^FAIL:' /tmp/campaign.log /tmp/parkour.log; then exit 1; fi
+            godot --headless --export-release Android "$PWD/build/DREAM-HUNTER-0.1.0-$renderer.apk"
+            "$ANDROID_HOME/build-tools/36.1.0/apksigner" verify --verbose --print-certs "build/DREAM-HUNTER-0.1.0-$renderer.apk"
+            unzip -l "build/DREAM-HUNTER-0.1.0-$renderer.apk" > /tmp/contents.txt
+            grep 'lib/arm64-v8a/libgodot_android.so' /tmp/contents.txt
+            if grep -E 'lib/(x86|armeabi-v7a)/' /tmp/contents.txt; then exit 1; fi
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: DREAM-HUNTER-0.1.0-${{ matrix.renderer }}
+          name: DREAM-HUNTER-0.1.0-TEST
           path: build/*.apk
           if-no-files-found: error
-  release:
-    needs: build
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          pattern: DREAM-HUNTER-0.1.0-*
-          path: apk
-          merge-multiple: true
-      - name: Publish test APKs
+      - name: Publish directly downloadable test APKs
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release create "v0.1.0-test-${GITHUB_SHA:0:7}" apk/*.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Endless Hotel 0.1.0 test" --notes "ARM64 development APKs. Device performance not yet measured."
+        run: gh release create "v0.1.0-test-${GITHUB_SHA:0:7}" build/*.apk --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --title "Endless Hotel 0.1.0 test" --notes "ARM64 development APKs. Device performance not yet measured. Test certificate may change between runs."
