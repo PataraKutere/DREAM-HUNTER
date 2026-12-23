@@ -41,8 +41,8 @@ var hud: Label
 var hint: Label
 var status: Label
 var menu: PanelContainer
-var cue: AudioStreamPlayer
-var ambience: AudioStreamPlayer
+var audio: Node
+var audio_button: Button
 var note = ""
 var note_time = 0.0
 var finished = false
@@ -53,8 +53,8 @@ var apparition: Node3D
 func _ready():
 	load_game()
 	make_materials()
-	make_ui()
 	make_audio()
+	make_ui()
 	build_stage()
 
 func load_game():
@@ -85,10 +85,33 @@ func make_materials():
 			m.metallic = 0.5
 			m.roughness = 0.37
 		materials[key] = m
-	var p = "res://assets/wood_floor/diffuse.jpg"
-	if ResourceLoader.exists(p):
-		materials.floor.albedo_texture = load(p)
-		materials.floor.albedo_color = Color.WHITE
+	apply_surface("floor","wood_floor",Color.WHITE,0.8)
+	apply_surface("wall","painted_plaster_wall",Color("#a99b88"),0.65)
+	apply_surface("rug","dirty_carpet",Color("#a04b46"),1.6)
+	apply_surface("wood","wood_floor",Color("#6f4b36"),1.4)
+	var glow = StandardMaterial3D.new()
+	glow.albedo_color = Color("#ffdbac")
+	glow.emission_enabled = true
+	glow.emission = Color("#ffbf78")
+	glow.emission_energy_multiplier = 1.4
+	materials["shade"] = glow
+
+func apply_surface(key:String, texture:String, tint:Color, scale_uv:float):
+	var m:StandardMaterial3D = materials[key]
+	var base = "res://assets/%s/" % texture
+	if not ResourceLoader.exists(base+"diffuse.jpg"):
+		return
+	m.albedo_texture = load(base+"diffuse.jpg")
+	m.albedo_color = tint
+	m.uv1_triplanar = true
+	m.uv1_world_triplanar = true
+	m.uv1_scale = Vector3.ONE*scale_uv
+	if ResourceLoader.exists(base+"normal.jpg"):
+		m.normal_enabled = true
+		m.normal_texture = load(base+"normal.jpg")
+		m.normal_scale = 0.65
+	if ResourceLoader.exists(base+"rough.jpg"):
+		m.roughness_texture = load(base+"rough.jpg")
 
 func box(pos: Vector3, size: Vector3, mat: String, solid = true) -> Node3D:
 	var n: Node3D
@@ -123,17 +146,28 @@ func text3(pos:Vector3, value:String, size = 44):
 	l.position = pos
 
 func lamp(pos:Vector3):
-	box(pos + Vector3(0,0.05,0), Vector3(0.25,0.45,0.25),"gold",false)
+	box(pos + Vector3(0,-0.20,0), Vector3(0.16,0.20,0.16),"gold",false)
+	var shade = MeshInstance3D.new()
+	var mesh = CylinderMesh.new()
+	mesh.top_radius = 0.12
+	mesh.bottom_radius = 0.23
+	mesh.height = 0.34
+	mesh.radial_segments = 16
+	shade.mesh = mesh
+	shade.material_override = materials.shade
+	world.add_child(shade)
+	shade.position = pos
 	var lamp_light = OmniLight3D.new()
 	lamp_light.light_color = Color("#ffcc96")
 	lamp_light.light_energy = 1.7
 	lamp_light.omni_range = 6.0
-	lamp_light.shadow_enabled = false
+	lamp_light.shadow_enabled = lamps.size() < 2
+	lamp_light.omni_attenuation = 1.6
 	world.add_child(lamp_light)
 	lamp_light.position = pos
 	lamps.append(lamp_light)
 
-func model(asset:String,pos:Vector3):
+func model(asset:String,pos:Vector3,rotation_y = 0.0):
 	var path = "res://assets/%s/model.gltf" % asset
 	if ResourceLoader.exists(path):
 		var scene = load(path) as PackedScene
@@ -142,6 +176,23 @@ func model(asset:String,pos:Vector3):
 			if n:
 				world.add_child(n)
 				n.position = pos
+				n.rotation.y = rotation_y
+				n.name = asset
+				# Approximate collision boxes for imported furniture using source dimensions.
+				var bounds = {"Sofa_01":Vector3(1.57,0.80,0.66),"ArmChair_01":Vector3(0.85,1.06,0.77),"WoodenTable_02":Vector3(0.30,0.42,0.30),"WoodenTable_03":Vector3(1.33,0.83,0.57),"ClassicConsole_01":Vector3(1.54,0.95,0.59)}
+				if asset == "WoodenTable_02":
+					n.scale = Vector3.ONE*2.0
+				if bounds.has(asset):
+					var size:Vector3 = bounds[asset] * n.scale.x
+					var body = StaticBody3D.new()
+					var collision = CollisionShape3D.new()
+					var hull = BoxShape3D.new()
+					hull.size = size
+					collision.shape = hull
+					body.position = pos + Vector3(0,size.y/2.0,0)
+					body.rotation.y = rotation_y
+					body.add_child(collision)
+					world.add_child(body)
 				return
 	# Original furniture placeholder when external assets aren't imported.
 	box(pos + Vector3(0,0.35,0),Vector3(1.3,0.5,0.7),"wood",false)
@@ -157,7 +208,14 @@ func door(pos:Vector3, name_text:String):
 	text3(pos+Vector3(0,1.45,0.25),name_text)
 
 func target(pos:Vector3, id:String, title:String):
-	box(pos,Vector3(0.32,0.25,0.32),"gold",false)
+	if id == "key":
+		box(pos,Vector3(0.18,0.025,0.11),"gold",false)
+		box(pos+Vector3(0,0.017,0),Vector3(0.12,0.01,0.018),"black",false)
+	elif id == "fuse":
+		box(pos,Vector3(0.4,0.48,0.19),"metal",false)
+		box(pos+Vector3(0,0,0.12),Vector3(0.10,0.22,0.09),"gold",false)
+	else:
+		box(pos,Vector3(0.22,0.22,0.18),"gold",false)
 	text3(pos+Vector3(0,0.48,0),title,32)
 	targets.append({"pos":pos,"id":id,"title":title,"used":false})
 
@@ -167,6 +225,7 @@ func room(width:float,length:float):
 		box(Vector3(side*width/2,1.6,-length/2+3),Vector3(0.25,3.2,length),"wall")
 		box(Vector3(side*(width/2-0.19),0.43,-length/2+3),Vector3(0.12,0.85,length),"wood",false)
 		box(Vector3(side*(width/2-0.23),0.89,-length/2+3),Vector3(0.16,0.09,length),"gold",false)
+		box(Vector3(side*(width/2-0.21),3.01,-length/2+3),Vector3(0.20,0.17,length),"wood",false)
 		for z in range(1,-int(length)+5,-4):
 			box(Vector3(side*(width/2-0.18),1.8,z),Vector3(0.14,2.1,1.45),"wood",false)
 			box(Vector3(side*(width/2-0.27),1.8,z),Vector3(0.04,1.74,1.12),"wall",false)
@@ -181,6 +240,7 @@ func floor_piece(z:float,length:float,width = 8.0):
 func build_stage():
 	clear_touch_state()
 	hud_elapsed = 0.0
+	if is_instance_valid(audio): audio.reset_motion()
 	tension = 0.0
 	apparition = null
 	if is_instance_valid(world):
@@ -211,7 +271,11 @@ func build_stage():
 	e.background_color = Color("#121419")
 	e.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	e.ambient_light_color = Color("#c5b7af")
-	e.ambient_light_energy = 0.45
+	e.ambient_light_energy = 0.32
+	e.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	e.fog_enabled = true
+	e.fog_light_color = Color("#50433b")
+	e.fog_density = 0.014 if stage in [1,2,4] else 0.006
 	env.environment = e
 	world.add_child(env)
 	var length = 20.0 if stage != 3 else 25.0
@@ -230,7 +294,9 @@ func build_stage():
 		0:
 			box(Vector3(-2.45,0.55,-4.0),Vector3(1.4,1.1,3.4),"wood")
 			box(Vector3(-2.45,1.15,-4),Vector3(1.6,0.13,3.6),"gold")
-			model("Sofa_01",Vector3(2.5,0,-2.5))
+			model("Sofa_01",Vector3(2.5,0,-2.5),PI/2)
+			model("WoodenTable_02",Vector3(2.7,0,-4.5))
+			model("WoodenTable_03",Vector3(-2.8,0,-9),PI/2)
 			model("ArmChair_01",Vector3(2.6,0,-7))
 			target(Vector3(-2.4,1.33,-3.0),"key","Oda kartı")
 			text3(Vector3(-2.5,2,-5.5),"KAYIT DEFTERİ • 03:17")
@@ -238,6 +304,7 @@ func build_stage():
 			var bar = box(Vector3(0,0.08,-8),Vector3(2,0.12,0.48),"gold",false)
 			hazards.append(bar)
 			target(Vector3(0,1.0,-8),"fuse","Sigorta")
+			model("ClassicConsole_01",Vector3(2.9,0,-4),PI/2)
 			for i in range(3):
 				text3(Vector3(-3.2,2.3,-3-i*3),"03:17")
 		2:
@@ -246,13 +313,19 @@ func build_stage():
 			target(Vector3(2,1,-8),"eye","GÖZ")
 			target(Vector3(-2,1,-12),"key_symbol","ANAHTAR")
 			model("ArmChair_01",Vector3(2.5,0,-3))
+			model("WoodenTable_02",Vector3(-2,0,-4))
+			model("WoodenTable_02",Vector3(2,0,-8))
+			model("WoodenTable_02",Vector3(-2,0,-12))
 		3:
 			target(Vector3(0,1,exit_z+2.5),"anchor","Rüya çapası")
 		4:
 			target(Vector3(-2.3,1,-3),"memory1","Ev")
 			target(Vector3(2.3,1,-7),"memory2","Ses")
 			target(Vector3(-2.3,1,-12),"memory3","İsim")
-			model("Sofa_01",Vector3(2.5,0,-4))
+			model("Sofa_01",Vector3(2.5,0,-4),PI/2)
+			model("ClassicConsole_01",Vector3(-2.3,0,-3))
+			model("WoodenTable_02",Vector3(2.3,0,-7))
+			model("WoodenTable_03",Vector3(-2.3,0,-12))
 	# A distant silhouette vanishes as the player approaches; no collision.
 	if stage in [1,2,4]:
 		apparition = box(Vector3(2.8,0.9,exit_z+2.0),Vector3(0.42,1.8,0.28),"black",false)
@@ -333,8 +406,8 @@ func apply_target(i:int):
 			return
 	t.used = true
 	progress += 1
-	if is_instance_valid(cue):
-		cue.play()
+	if is_instance_valid(audio):
+		audio.play_clip("cue")
 	var needed = 3 if stage in [2,4] else 1
 	solved = progress >= needed
 	say("Kapı açıldı. Asansöre ilerle." if solved else "%d/%d anı" % [progress, needed])
@@ -347,8 +420,8 @@ func toggle_time():
 		say("Zaman gücü yenileniyor.")
 		return
 	frozen = not frozen
-	if is_instance_valid(cue):
-		cue.play()
+	if is_instance_valid(audio):
+		audio.play_clip("freeze")
 	say("Zaman dondu." if frozen else "Zaman akıyor.")
 
 func _physics_process(delta):
@@ -395,7 +468,11 @@ func _physics_process(delta):
 		player.velocity.y = 5.9
 		jump_buffer = 0.0
 		ground_grace = 0.0
+	var prev = player.position
 	player.move_and_slide()
+	var travel = player.position-prev
+	if is_instance_valid(audio):
+		audio.motion(Vector2(travel.x,travel.z).length(),player.is_on_floor(),absf(player.position.x)<1.35 and stage!=3,tension,frozen,delta)
 	if player.position.y < -4:
 		reset_player("Rüya çöktü. Yeniden dene.")
 	note_time -= delta
@@ -406,6 +483,7 @@ func _physics_process(delta):
 
 func reset_player(message:String):
 	player.position = spawn_point
+	if is_instance_valid(audio): audio.reset_motion()
 	player.velocity = Vector3.ZERO
 	jump_buffer = 0.0
 	ground_grace = 0.0
@@ -418,35 +496,12 @@ func refresh():
 	hint.text = "ETKİLEŞ: "+targets[i].title if i >= 0 else "·"
 
 func make_audio():
-	# Temporary Android crash isolation: avoid native WAV playback until device validation.
-	if OS.has_feature("android"):
-		return
-	cue = AudioStreamPlayer.new()
-	add_child(cue)
-	cue.stream = synth(0.3,440,false)
-	ambience = AudioStreamPlayer.new()
-	add_child(ambience)
-	ambience.stream = synth(4,55,true)
-	ambience.volume_db = -25
-	ambience.play()
+	audio = preload("res://hotel_audio.gd").new()
+	add_child(audio)
 
-func synth(duration:float,hz:float,looping:bool) -> AudioStreamWAV:
-	var audio = AudioStreamWAV.new()
-	audio.format = AudioStreamWAV.FORMAT_16_BITS
-	audio.mix_rate = 22050
-	var samples = PackedByteArray()
-	var n = int(duration*22050)
-	samples.resize(n*2)
-	for i in range(n):
-		var t = float(i)/22050
-		var envelope = 0.5+0.5*cos(TAU*t/duration) if looping else 1.0-t/duration
-		var sample = int((sin(TAU*hz*t)+0.35*sin(TAU*hz*2*t))*envelope*4000)
-		samples.encode_s16(i*2,sample)
-	audio.data = samples
-	if looping:
-		audio.loop_mode = AudioStreamWAV.LOOP_FORWARD
-		audio.loop_end = n
-	return audio
+func toggle_audio():
+	audio.set_enabled(not audio.enabled)
+	audio_button.text = "SES: AÇIK" if audio.enabled else "SES: KAPALI"
 
 func upgrade_skill(which: String):
 	if skill_points <= 0:
@@ -490,8 +545,9 @@ func make_ui():
 	make_button(root,"ZAMAN",Vector2(1060,570),toggle_time)
 	make_button(root,"ZIPLA",Vector2(880,570),func(): jump_request = true)
 	make_button(root,"YETENEK",Vector2(1060,100),func(): skill_menu.visible = not skill_menu.visible)
+	audio_button = make_button(root,"SES: AÇIK" if audio.enabled else "SES: KAPALI",Vector2(1060,185),toggle_audio)
 	skill_menu = PanelContainer.new()
-	skill_menu.position = Vector2(760,185)
+	skill_menu.position = Vector2(740,270)
 	root.add_child(skill_menu)
 	var skills = VBoxContainer.new()
 	skill_menu.add_child(skills)
@@ -518,7 +574,7 @@ func make_ui():
 	b.pressed.connect(func(): stage=0; xp=0; skill_time=0; skill_recovery=0; skill_points=0; save_game(); build_stage())
 	menu.hide()
 
-func make_button(root:Control,label:String,pos:Vector2,action:Callable):
+func make_button(root:Control,label:String,pos:Vector2,action:Callable) -> Button:
 	var b = Button.new()
 	b.text = label
 	b.position = pos
@@ -527,6 +583,7 @@ func make_button(root:Control,label:String,pos:Vector2,action:Callable):
 	b.focus_mode = Control.FOCUS_NONE
 	root.add_child(b)
 	b.button_down.connect(action)
+	return b
 
 func clear_touch_state():
 	move_id = -1

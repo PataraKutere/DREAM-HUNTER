@@ -24,7 +24,8 @@ func run():
 			quit(1)
 			return
 	print("Parkour traversed physically")
-	game.cue.stop()
-	game.ambience.stop()
-	await create_timer(0.2).timeout
+	game.audio.stop_all()
+	await create_timer(1.0).timeout
+	game.queue_free()
+	await process_frame
 	quit()
